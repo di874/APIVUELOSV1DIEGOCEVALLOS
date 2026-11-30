@@ -1,0 +1,1449 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Aerocache.Maui.ViewModels"
+             xmlns:models="clr-namespace:Aerocache.Maui.Models"
+             x:Class="Aerocache.Maui.MainPage"
+             x:Name="RootPage"
+             NavigationPage.HasNavigationBar="False"
+             BackgroundColor="#F4F6F9">
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+
+        <!-- ========================================================= -->
+        <!-- 1. TOP NAVBAR (LATAM / AEROCACHE NAVY HEADER)             -->
+        <!-- ========================================================= -->
+        <Grid Grid.Row="0"
+              BackgroundColor="#0B1B3D"
+              Padding="24,14"
+              ColumnDefinitions="Auto,*,Auto,Auto"
+              ColumnSpacing="16">
+
+            <!-- Brand Logo -->
+            <HorizontalStackLayout Grid.Column="0" Spacing="10" VerticalOptions="Center">
+                <Border BackgroundColor="#E8114B"
+                        StrokeThickness="0"
+                        StrokeShape="RoundRectangle 8"
+                        Padding="10,6">
+                    <Label Text="✈ AEROCACHE"
+                           TextColor="White"
+                           FontAttributes="Bold"
+                           FontSize="16" />
+                </Border>
+                <VerticalStackLayout VerticalOptions="Center" Spacing="0">
+                    <Label Text="AIRLINES ECUADOR"
+                           TextColor="#94A3B8"
+                           FontSize="10"
+                           FontAttributes="Bold" />
+                    <Label Text="Cliente Final (.NET MAUI)"
+                           TextColor="#38BDF8"
+                           FontSize="11"
+                           FontAttributes="Bold" />
+                </VerticalStackLayout>
+            </HorizontalStackLayout>
+
+            <!-- Navigation Tabs -->
+            <HorizontalStackLayout Grid.Column="1"
+                                   HorizontalOptions="Center"
+                                   Spacing="10"
+                                   VerticalOptions="Center">
+                <Button Text="✈ Comprar Vuelos"
+                        Command="{Binding SwitchTabCommand}"
+                        CommandParameter="search"
+                        BackgroundColor="{Binding SearchTabBg}"
+                        TextColor="White"
+                        FontAttributes="Bold"
+                        CornerRadius="8"
+                        Padding="16,10" />
+
+                <Button Text="🧳 Mis Viajes y Check-in"
+                        Command="{Binding SwitchTabCommand}"
+                        CommandParameter="bookings"
+                        BackgroundColor="{Binding BookingsTabBg}"
+                        TextColor="White"
+                        FontAttributes="Bold"
+                        CornerRadius="8"
+                        Padding="16,10" />
+
+                <Button Text="📡 Estado de Vuelo"
+                        Command="{Binding SwitchTabCommand}"
+                        CommandParameter="status"
+                        BackgroundColor="{Binding StatusTabBg}"
+                        TextColor="White"
+                        FontAttributes="Bold"
+                        CornerRadius="8"
+                        Padding="16,10" />
+            </HorizontalStackLayout>
+
+            <!-- Backend Switcher (Render Cloud <-> Localhost) -->
+            <Button Grid.Column="2"
+                    Text="{Binding BackendBadgeText}"
+                    Command="{Binding ToggleBackendCommand}"
+                    BackgroundColor="#1E293B"
+                    TextColor="#38BDF8"
+                    BorderColor="#334155"
+                    BorderWidth="1"
+                    FontSize="12"
+                    FontAttributes="Bold"
+                    CornerRadius="8"
+                    Padding="12,8"
+                    VerticalOptions="Center" />
+
+            <!-- Client Login / Profile Button -->
+            <Button Grid.Column="3"
+                    Text="{Binding UserDisplayText}"
+                    Command="{Binding OpenAuthModalCommand}"
+                    BackgroundColor="#E8114B"
+                    TextColor="White"
+                    FontSize="12"
+                    FontAttributes="Bold"
+                    CornerRadius="8"
+                    Padding="14,8"
+                    VerticalOptions="Center" />
+        </Grid>
+
+        <!-- ========================================================= -->
+        <!-- 2. ERROR / ALERT BANNER                                   -->
+        <!-- ========================================================= -->
+        <Border Grid.Row="1"
+                IsVisible="{Binding HasError}"
+                BackgroundColor="#FEF2F2"
+                Stroke="#FECACA"
+                StrokeThickness="1"
+                Margin="24,10,24,0"
+                Padding="16,10"
+                StrokeShape="RoundRectangle 10">
+            <Grid ColumnDefinitions="*,Auto">
+                <Label Grid.Column="0"
+                       Text="{Binding ErrorMessage}"
+                       TextColor="#B91C1C"
+                       FontAttributes="Bold"
+                       VerticalOptions="Center" />
+                <ActivityIndicator Grid.Column="1"
+                                   IsRunning="{Binding IsBusy}"
+                                   IsVisible="{Binding IsBusy}"
+                                   Color="#E8114B"
+                                   HeightRequest="22"
+                                   WidthRequest="22" />
+            </Grid>
+        </Border>
+
+        <!-- ========================================================= -->
+        <!-- 3. MAIN CONTENT AREA                                      -->
+        <!-- ========================================================= -->
+        <Grid Grid.Row="2">
+
+            <!-- ===================================================== -->
+            <!-- TAB 1: COMPRAR VUELOS (SEARCH & CABIN FARES)          -->
+            <!-- ===================================================== -->
+            <ScrollView IsVisible="{Binding IsSearchTab}">
+                <VerticalStackLayout Spacing="20" Padding="0,0,0,36">
+
+                    <!-- Hero Banner + Search Card -->
+                    <Grid BackgroundColor="#0B1B3D" Padding="28,26,28,32">
+                        <VerticalStackLayout Spacing="18" MaximumWidthRequest="1120" HorizontalOptions="Fill">
+                            <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                                <Border BackgroundColor="#3B0D22"
+                                        Stroke="#E8114B"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        HorizontalOptions="Center"
+                                        Padding="14,4">
+                                    <Label Text="AEROLÍNEA NACIONAL DEL ECUADOR • CONTRATO OPENAPI V2"
+                                           TextColor="#FF6B8B"
+                                           FontSize="11"
+                                           FontAttributes="Bold" />
+                                </Border>
+                                <Label Text="Viaja por Ecuador al mejor precio con AEROCACHE"
+                                       TextColor="White"
+                                       FontSize="28"
+                                       FontAttributes="Bold"
+                                       HorizontalTextAlignment="Center" />
+                                <Label Text="Vuelos directos diarios entre Quito (UIO), Guayaquil (GYE) y Cuenca (CUE) en flota Airbus A320"
+                                       TextColor="#CBD5E1"
+                                       FontSize="14"
+                                       HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+
+                            <!-- Search Form Box -->
+                            <Border BackgroundColor="White"
+                                    Stroke="#E2E8F0"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 16"
+                                    Padding="20">
+                                <Grid ColumnDefinitions="2*,Auto,2*,1.5*,1.3*,Auto"
+                                      ColumnSpacing="12"
+                                      VerticalOptions="Center">
+
+                                    <!-- Origin -->
+                                    <VerticalStackLayout Grid.Column="0" Spacing="4">
+                                        <Label Text="ORIGEN" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Border Stroke="#CBD5E1" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="8,2">
+                                            <Picker ItemsSource="{Binding Airports}"
+                                                    ItemDisplayBinding="{Binding DisplayName}"
+                                                    SelectedItem="{Binding SelectedOrigin}"
+                                                    TextColor="#0F172A"
+                                                    FontAttributes="Bold" />
+                                        </Border>
+                                    </VerticalStackLayout>
+
+                                    <!-- Swap Button -->
+                                    <Button Grid.Column="1"
+                                            Text="⇄"
+                                            Command="{Binding SwapAirportsCommand}"
+                                            BackgroundColor="#F1F5F9"
+                                            TextColor="#0B1B3D"
+                                            FontAttributes="Bold"
+                                            FontSize="18"
+                                            CornerRadius="20"
+                                            WidthRequest="42"
+                                            HeightRequest="42"
+                                            VerticalOptions="End" />
+
+                                    <!-- Destination -->
+                                    <VerticalStackLayout Grid.Column="2" Spacing="4">
+                                        <Label Text="DESTINO" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Border Stroke="#CBD5E1" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="8,2">
+                                            <Picker ItemsSource="{Binding Airports}"
+                                                    ItemDisplayBinding="{Binding DisplayName}"
+                                                    SelectedItem="{Binding SelectedDestination}"
+                                                    TextColor="#0F172A"
+                                                    FontAttributes="Bold" />
+                                        </Border>
+                                    </VerticalStackLayout>
+
+                                    <!-- Departure Date -->
+                                    <VerticalStackLayout Grid.Column="3" Spacing="4">
+                                        <Label Text="FECHA DE SALIDA" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Border Stroke="#CBD5E1" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="8,2">
+                                            <DatePicker Date="{Binding DepartureDate}"
+                                                        Format="yyyy-MM-dd"
+                                                        TextColor="#0F172A"
+                                                        FontAttributes="Bold" />
+                                        </Border>
+                                    </VerticalStackLayout>
+
+                                    <!-- Passengers Counter -->
+                                    <VerticalStackLayout Grid.Column="4" Spacing="4">
+                                        <Label Text="PASAJEROS (ADULTOS)" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Border Stroke="#CBD5E1" StrokeThickness="1" StrokeShape="RoundRectangle 8" Padding="8,4">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" VerticalOptions="Center">
+                                                <Button Grid.Column="0"
+                                                        Text="−"
+                                                        Command="{Binding ChangeAdultsCommand}"
+                                                        CommandParameter="-1"
+                                                        BackgroundColor="#E2E8F0"
+                                                        TextColor="#0F172A"
+                                                        FontAttributes="Bold"
+                                                        WidthRequest="32"
+                                                        HeightRequest="32"
+                                                        Padding="0" />
+                                                <Label Grid.Column="1"
+                                                       Text="{Binding AdultsCount}"
+                                                       FontAttributes="Bold"
+                                                       FontSize="16"
+                                                       TextColor="#0F172A"
+                                                       HorizontalTextAlignment="Center"
+                                                       VerticalOptions="Center" />
+                                                <Button Grid.Column="2"
+                                                        Text="+"
+                                                        Command="{Binding ChangeAdultsCommand}"
+                                                        CommandParameter="1"
+                                                        BackgroundColor="#E2E8F0"
+                                                        TextColor="#0F172A"
+                                                        FontAttributes="Bold"
+                                                        WidthRequest="32"
+                                                        HeightRequest="32"
+                                                        Padding="0" />
+                                            </Grid>
+                                        </Border>
+                                    </VerticalStackLayout>
+
+                                    <!-- Search Button -->
+                                    <Button Grid.Column="5"
+                                            Text="🔍 Buscar Vuelos"
+                                            Command="{Binding SearchFlightsCommand}"
+                                            BackgroundColor="#E8114B"
+                                            TextColor="White"
+                                            FontAttributes="Bold"
+                                            FontSize="14"
+                                            CornerRadius="10"
+                                            Padding="22,14"
+                                            VerticalOptions="End" />
+                                </Grid>
+                            </Border>
+                        </VerticalStackLayout>
+                    </Grid>
+
+                    <!-- Flight Results List -->
+                    <VerticalStackLayout Padding="28,0" Spacing="16" MaximumWidthRequest="1140" HorizontalOptions="Fill">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Grid.Column="0"
+                                   Text="Vuelos Disponibles — Selecciona tu Tarifa (Light, Plus o Top)"
+                                   FontSize="20"
+                                   FontAttributes="Bold"
+                                   TextColor="#0B1B3D" />
+                            <Label Grid.Column="1"
+                                   Text="Horario Oficial Ecuador (UTC-05:00) • Tasas e IVA incluidos"
+                                   FontSize="12"
+                                   TextColor="#64748B"
+                                   VerticalOptions="Center" />
+                        </Grid>
+
+                        <CollectionView ItemsSource="{Binding SearchResults}"
+                                        SelectionMode="None">
+                            <CollectionView.ItemsLayout>
+                                <LinearItemsLayout Orientation="Vertical" ItemSpacing="16" />
+                            </CollectionView.ItemsLayout>
+                            <CollectionView.ItemTemplate>
+                                <DataTemplate x:DataType="models:FlightCardItem">
+                                    <Border BackgroundColor="White"
+                                            Stroke="#CBD5E1"
+                                            StrokeThickness="1"
+                                            StrokeShape="RoundRectangle 16"
+                                            Padding="22">
+                                        <Grid ColumnDefinitions="1.3*,3*" ColumnSpacing="22">
+
+                                            <!-- Left Column: Flight Schedule & Aircraft -->
+                                            <VerticalStackLayout Grid.Column="0" Spacing="10" VerticalOptions="Center">
+                                                <HorizontalStackLayout Spacing="8">
+                                                    <Border BackgroundColor="#0B1B3D"
+                                                            StrokeThickness="0"
+                                                            StrokeShape="RoundRectangle 6"
+                                                            Padding="8,4">
+                                                        <Label Text="{Binding FlightNumber}"
+                                                               TextColor="White"
+                                                               FontAttributes="Bold"
+                                                               FontSize="13" />
+                                                    </Border>
+                                                    <Border BackgroundColor="#DCFCE7"
+                                                            StrokeThickness="0"
+                                                            StrokeShape="RoundRectangle 6"
+                                                            Padding="8,4">
+                                                        <Label Text="{Binding StatusBadge}"
+                                                               TextColor="#15803D"
+                                                               FontAttributes="Bold"
+                                                               FontSize="11" />
+                                                    </Border>
+                                                    <Label Text="{Binding Aircraft}"
+                                                           TextColor="#64748B"
+                                                           FontSize="12"
+                                                           VerticalOptions="Center" />
+                                                </HorizontalStackLayout>
+
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14" VerticalOptions="Center">
+                                                    <VerticalStackLayout Grid.Column="0">
+                                                        <Label Text="{Binding DepartureTimeText}"
+                                                               FontSize="26"
+                                                               FontAttributes="Bold"
+                                                               TextColor="#0B1B3D" />
+                                                        <Label Text="{Binding OriginIata}"
+                                                               FontSize="14"
+                                                               FontAttributes="Bold"
+                                                               TextColor="#E8114B" />
+                                                    </VerticalStackLayout>
+
+                                                    <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="4">
+                                                        <Label Text="{Binding DurationText}"
+                                                               FontSize="11"
+                                                               TextColor="#64748B"
+                                                               HorizontalTextAlignment="Center" />
+                                                        <BoxView HeightRequest="2" Color="#CBD5E1" />
+                                                        <Label Text="Sin escalas"
+                                                               FontSize="11"
+                                                               TextColor="#059669"
+                                                               FontAttributes="Bold"
+                                                               HorizontalTextAlignment="Center" />
+                                                    </VerticalStackLayout>
+
+                                                    <VerticalStackLayout Grid.Column="2">
+                                                        <Label Text="{Binding ArrivalTimeText}"
+                                                               FontSize="26"
+                                                               FontAttributes="Bold"
+                                                               TextColor="#0B1B3D" />
+                                                        <Label Text="{Binding DestinationIata}"
+                                                               FontSize="14"
+                                                               FontAttributes="Bold"
+                                                               TextColor="#0284C7" />
+                                                    </VerticalStackLayout>
+                                                </Grid>
+
+                                                <Label Text="{Binding OfferId, StringFormat='Oferta ID: {0}'}"
+                                                       FontSize="11"
+                                                       TextColor="#94A3B8" />
+                                            </VerticalStackLayout>
+
+                                            <!-- Right Column: 3 Cabin Fare Cards (Light, Plus, Top) -->
+                                            <Grid Grid.Column="1" ColumnDefinitions="*,*,*" ColumnSpacing="12">
+
+                                                <!-- 1. LIGHT -->
+                                                <Border Grid.Column="0"
+                                                        BackgroundColor="#F8FAFC"
+                                                        Stroke="#BAE6FD"
+                                                        StrokeThickness="1"
+                                                        StrokeShape="RoundRectangle 12"
+                                                        Padding="14">
+                                                    <VerticalStackLayout Spacing="6">
+                                                        <Label Text="{Binding LightOption.DisplayTitle}"
+                                                               TextColor="#0284C7"
+                                                               FontAttributes="Bold"
+                                                               FontSize="13" />
+                                                        <Label Text="{Binding LightOption.BaggageText}"
+                                                               TextColor="#475569"
+                                                               FontSize="11" />
+                                                        <Label Text="{Binding LightOption.FlexibilityText}"
+                                                               TextColor="#64748B"
+                                                               FontSize="11" />
+                                                        <Label Text="{Binding LightOption.TotalPrice, StringFormat='${0} USD'}"
+                                                               TextColor="#0B1B3D"
+                                                               FontAttributes="Bold"
+                                                               FontSize="20"
+                                                               Margin="0,4,0,4" />
+                                                        <Button Text="Elegir Light + Asiento"
+                                                                Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectFareCommand}"
+                                                                CommandParameter="{Binding LightOption}"
+                                                                BackgroundColor="#0284C7"
+                                                                TextColor="White"
+                                                                FontAttributes="Bold"
+                                                                FontSize="12"
+                                                                CornerRadius="8"
+                                                                Padding="10,8" />
+                                                    </VerticalStackLayout>
+                                                </Border>
+
+                                                <!-- 2. PLUS -->
+                                                <Border Grid.Column="1"
+                                                        BackgroundColor="#F0FDFA"
+                                                        Stroke="#5EEAD4"
+                                                        StrokeThickness="2"
+                                                        StrokeShape="RoundRectangle 12"
+                                                        Padding="14">
+                                                    <VerticalStackLayout Spacing="6">
+                                                        <Label Text="{Binding PlusOption.DisplayTitle}"
+                                                               TextColor="#0F766E"
+                                                               FontAttributes="Bold"
+                                                               FontSize="13" />
+                                                        <Label Text="{Binding PlusOption.BaggageText}"
+                                                               TextColor="#475569"
+                                                               FontSize="11" />
+                                                        <Label Text="{Binding PlusOption.FlexibilityText}"
+                                                               TextColor="#0F766E"
+                                                               FontSize="11" />
+                                                        <Label Text="{Binding PlusOption.TotalPrice, StringFormat='${0} USD'}"
+                                                               TextColor="#0B1B3D"
+                                                               FontAttributes="Bold"
+                                                               FontSize="20"
+                                                               Margin="0,4,0,4" />
+                                                        <Button Text="Elegir Plus + Asiento"
+                                                                Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectFareCommand}"
+                                                                CommandParameter="{Binding PlusOption}"
+                                                                BackgroundColor="#00A88F"
+                                                                TextColor="White"
+                                                                FontAttributes="Bold"
+                                                                FontSize="12"
+                                                                CornerRadius="8"
+                                                                Padding="10,8" />
+                                                    </VerticalStackLayout>
+                                                </Border>
+
+                                                <!-- 3. TOP PREMIUM -->
+                                                <Border Grid.Column="2"
+                                                        BackgroundColor="#FFF1F2"
+                                                        Stroke="#FDA4AF"
+                                                        StrokeThickness="1"
+                                                        StrokeShape="RoundRectangle 12"
+                                                        Padding="14">
+                                                    <VerticalStackLayout Spacing="6">
+                                                        <Label Text="{Binding TopOption.DisplayTitle}"
+                                                               TextColor="#E8114B"
+                                                               FontAttributes="Bold"
+                                                               FontSize="13" />
+                                                        <Label Text="{Binding TopOption.BaggageText}"
+                                                               TextColor="#475569"
+                                                               FontSize="11" />
+                                                        <Label Text="{Binding TopOption.FlexibilityText}"
+                                                               TextColor="#BE123C"
+                                                               FontSize="11" />
+                                                        <Label Text="{Binding TopOption.TotalPrice, StringFormat='${0} USD'}"
+                                                               TextColor="#0B1B3D"
+                                                               FontAttributes="Bold"
+                                                               FontSize="20"
+                                                               Margin="0,4,0,4" />
+                                                        <Button Text="Elegir Top + Asiento"
+                                                                Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectFareCommand}"
+                                                                CommandParameter="{Binding TopOption}"
+                                                                BackgroundColor="#E8114B"
+                                                                TextColor="White"
+                                                                FontAttributes="Bold"
+                                                                FontSize="12"
+                                                                CornerRadius="8"
+                                                                Padding="10,8" />
+                                                    </VerticalStackLayout>
+                                                </Border>
+
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </CollectionView.ItemTemplate>
+                        </CollectionView>
+                    </VerticalStackLayout>
+                </VerticalStackLayout>
+            </ScrollView>
+
+            <!-- ===================================================== -->
+            <!-- TAB 2: MIS VIAJES, CHECK-IN Y POSTVENTA               -->
+            <!-- ===================================================== -->
+            <Grid IsVisible="{Binding IsBookingsTab}"
+                  Padding="28,20"
+                  RowDefinitions="Auto,*"
+                  RowSpacing="18">
+
+                <!-- Search / Filter Bar -->
+                <Border Grid.Row="0"
+                        BackgroundColor="White"
+                        Stroke="#CBD5E1"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 14"
+                        Padding="18">
+                    <Grid ColumnDefinitions="*,*,*,Auto,Auto" ColumnSpacing="12" VerticalOptions="Center">
+                        <VerticalStackLayout Grid.Column="0" Spacing="4">
+                            <Label Text="CÓDIGO PNR (EJ. AC2057X)" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                            <Entry Text="{Binding FilterPnr}" Placeholder="Buscar por PNR..." TextColor="#0F172A" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Grid.Column="1" Spacing="4">
+                            <Label Text="APELLIDO DEL PASAJERO" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                            <Entry Text="{Binding FilterLastName}" Placeholder="Ej. Cevallos" TextColor="#0F172A" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Grid.Column="2" Spacing="4">
+                            <Label Text="CORREO ELECTRÓNICO" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                            <Entry Text="{Binding FilterEmail}" Placeholder="Ej. diego.cevallos@gmail.com" TextColor="#0F172A" />
+                        </VerticalStackLayout>
+
+                        <Button Grid.Column="3"
+                                Text="🔍 Buscar Reserva"
+                                Command="{Binding SearchBookingsCommand}"
+                                BackgroundColor="#E8114B"
+                                TextColor="White"
+                                FontAttributes="Bold"
+                                CornerRadius="8"
+                                Padding="16,12"
+                                VerticalOptions="End" />
+
+                        <Button Grid.Column="4"
+                                Text="Ver Todas"
+                                Command="{Binding ClearBookingsFilterCommand}"
+                                BackgroundColor="#0B1B3D"
+                                TextColor="White"
+                                FontAttributes="Bold"
+                                CornerRadius="8"
+                                Padding="16,12"
+                                VerticalOptions="End" />
+                    </Grid>
+                </Border>
+
+                <!-- Master-Detail Grid: Bookings List + Selected Booking Operations -->
+                <Grid Grid.Row="1" ColumnDefinitions="1.15*,1.5*" ColumnSpacing="20">
+
+                    <!-- Left: Bookings List -->
+                    <Border Grid.Column="0"
+                            BackgroundColor="White"
+                            Stroke="#CBD5E1"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            Padding="16">
+                        <Grid RowDefinitions="Auto,*" RowSpacing="12">
+                            <Label Grid.Row="0"
+                                   Text="Reservas Registradas (Clic para gestionar)"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="#0B1B3D" />
+
+                            <CollectionView Grid.Row="1"
+                                            ItemsSource="{Binding MyBookings}"
+                                            SelectionMode="None">
+                                <CollectionView.ItemsLayout>
+                                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="10" />
+                                </CollectionView.ItemsLayout>
+                                <CollectionView.ItemTemplate>
+                                    <DataTemplate x:DataType="models:BookingSummaryDto">
+                                        <Border BackgroundColor="#F8FAFC"
+                                                Stroke="#E2E8F0"
+                                                StrokeThickness="1"
+                                                StrokeShape="RoundRectangle 10"
+                                                Padding="14">
+                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                                <HorizontalStackLayout Grid.Row="0" Grid.Column="0" Spacing="8">
+                                                    <Border BackgroundColor="#0B1B3D" StrokeThickness="0" StrokeShape="RoundRectangle 6" Padding="8,2">
+                                                        <Label Text="{Binding Pnr}" TextColor="White" FontAttributes="Bold" FontSize="13" />
+                                                    </Border>
+                                                    <Border BackgroundColor="{Binding StatusColor}" StrokeThickness="0" StrokeShape="RoundRectangle 6" Padding="8,2">
+                                                        <Label Text="{Binding Status}" TextColor="White" FontAttributes="Bold" FontSize="11" />
+                                                    </Border>
+                                                </HorizontalStackLayout>
+
+                                                <Label Grid.Row="0" Grid.Column="1"
+                                                       Text="{Binding TotalSummary}"
+                                                       FontAttributes="Bold"
+                                                       TextColor="#0B1B3D" />
+
+                                                <Label Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                                                       Text="{Binding RouteSummary}"
+                                                       FontAttributes="Bold"
+                                                       TextColor="#334155"
+                                                       FontSize="13" />
+
+                                                <Grid Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto">
+                                                    <Label Grid.Column="0"
+                                                           Text="{Binding PassengerName, StringFormat='Pasajero: {0}'}"
+                                                           TextColor="#64748B"
+                                                           FontSize="12"
+                                                           VerticalOptions="Center" />
+                                                    <Button Grid.Column="1"
+                                                            Text="Gestionar ➔"
+                                                            Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.InspectBookingCommand}"
+                                                            CommandParameter="{Binding .}"
+                                                            BackgroundColor="#E8114B"
+                                                            TextColor="White"
+                                                            FontSize="11"
+                                                            FontAttributes="Bold"
+                                                            CornerRadius="6"
+                                                            Padding="12,6" />
+                                                </Grid>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </CollectionView.ItemTemplate>
+                            </CollectionView>
+                        </Grid>
+                    </Border>
+
+                    <!-- Right: Selected Booking Post-Sale Panel -->
+                    <Border Grid.Column="1"
+                            BackgroundColor="White"
+                            Stroke="#CBD5E1"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            Padding="22">
+                        <ScrollView>
+                            <VerticalStackLayout Spacing="16" IsVisible="{Binding HasSelectedBookingDetail}">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <VerticalStackLayout Grid.Column="0" Spacing="2">
+                                        <Label Text="{Binding SelectedBookingDetail.Pnr, StringFormat='Reserva PNR: {0}'}"
+                                               FontSize="22"
+                                               FontAttributes="Bold"
+                                               TextColor="#0B1B3D" />
+                                        <Label Text="{Binding SelectedBookingDetail.BookingId, StringFormat='ID: {0}'}"
+                                               FontSize="11"
+                                               TextColor="#64748B" />
+                                    </VerticalStackLayout>
+                                    <Border Grid.Column="1"
+                                            BackgroundColor="#EFF6FF"
+                                            Stroke="#BFDBFE"
+                                            StrokeThickness="1"
+                                            StrokeShape="RoundRectangle 8"
+                                            Padding="12,6"
+                                            VerticalOptions="Start">
+                                        <Label Text="{Binding SelectedBookingDetail.Status}"
+                                               TextColor="#1D4ED8"
+                                               FontAttributes="Bold" />
+                                    </Border>
+                                </Grid>
+
+                                <!-- Passenger & e-Ticket Summary Box -->
+                                <Border BackgroundColor="#F8FAFC"
+                                        Stroke="#E2E8F0"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="16">
+                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                                        <VerticalStackLayout Grid.Column="0" Spacing="2">
+                                            <Label Text="PASAJERO TITULAR" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                            <Label Text="{Binding SelectedBookingPassenger.FullName}" FontSize="14" FontAttributes="Bold" TextColor="#0F172A" />
+                                            <Label Text="{Binding SelectedBookingPassenger.DocumentNumber, StringFormat='Doc: {0}'}" FontSize="12" TextColor="#475569" />
+                                        </VerticalStackLayout>
+
+                                        <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                            <Label Text="ASIENTO ASIGNADO" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                            <Label Text="{Binding SelectedBookingPassenger.CurrentSeat}" FontSize="20" FontAttributes="Bold" TextColor="#E8114B" />
+                                            <Label Text="Airbus A320" FontSize="11" TextColor="#475569" />
+                                        </VerticalStackLayout>
+
+                                        <VerticalStackLayout Grid.Column="2" Spacing="2">
+                                            <Label Text="E-TICKET IATA" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                            <Label Text="{Binding SelectedBookingTicket}" FontSize="14" FontAttributes="Bold" TextColor="#059669" />
+                                            <Label Text="{Binding SelectedBookingDetail.GrandTotal.Total, StringFormat='Total: ${0} USD'}" FontSize="12" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                        </VerticalStackLayout>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Post-Sale Actions: Check-in & Boarding Pass -->
+                                <Label Text="1. Check-in Digital y Tarjeta de Embarque"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="#0B1B3D" />
+
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                    <Button Grid.Column="0"
+                                            Text="✓ Realizar Check-in Web Ahora"
+                                            Command="{Binding CheckInBookingCommand}"
+                                            CommandParameter="{Binding SelectedBookingDetail.BookingId}"
+                                            BackgroundColor="#00A88F"
+                                            TextColor="White"
+                                            FontAttributes="Bold"
+                                            CornerRadius="10"
+                                            Padding="14,12" />
+
+                                    <Button Grid.Column="1"
+                                            Text="🎫 Ver Pase de Abordar (QR)"
+                                            Command="{Binding ViewBoardingPassCommand}"
+                                            CommandParameter="{Binding SelectedBookingDetail.BookingId}"
+                                            BackgroundColor="#0B1B3D"
+                                            TextColor="White"
+                                            FontAttributes="Bold"
+                                            CornerRadius="10"
+                                            Padding="14,12" />
+                                </Grid>
+
+                                <!-- Post-Sale Seat Change -->
+                                <Label Text="2. Cambio de Asiento Postventa (PUT /bookings/{id}/seats)"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="#0B1B3D" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <Entry Grid.Column="0"
+                                           Text="{Binding NewSeatForChange}"
+                                           Placeholder="Nuevo asiento (ej. 14C, 2A, 11F)"
+                                           TextColor="#0F172A" />
+                                    <Button Grid.Column="1"
+                                            Text="💺 Cambiar Asiento"
+                                            Command="{Binding ChangeSeatPostSaleCommand}"
+                                            BackgroundColor="#0284C7"
+                                            TextColor="White"
+                                            FontAttributes="Bold"
+                                            CornerRadius="8"
+                                            Padding="16,10" />
+                                </Grid>
+
+                                <!-- Cancel Booking -->
+                                <BoxView HeightRequest="1" Color="#E2E8F0" Margin="0,4" />
+                                <Grid ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                                    <Label Grid.Column="0"
+                                           Text="¿Necesitas anular tu viaje? Libera el asiento inmediatamente en el avión."
+                                           TextColor="#64748B"
+                                           FontSize="12"
+                                           VerticalOptions="Center" />
+                                    <Button Grid.Column="1"
+                                            Text="✕ Cancelar Reserva"
+                                            Command="{Binding CancelBookingCommand}"
+                                            CommandParameter="{Binding SelectedBookingDetail.BookingId}"
+                                            BackgroundColor="#FEE2E2"
+                                            TextColor="#B91C1C"
+                                            FontAttributes="Bold"
+                                            CornerRadius="8"
+                                            Padding="14,8" />
+                                </Grid>
+                            </VerticalStackLayout>
+                        </ScrollView>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- ===================================================== -->
+            <!-- TAB 3: ESTADO DE VUELO EN TIEMPO REAL                 -->
+            <!-- ===================================================== -->
+            <ScrollView IsVisible="{Binding IsStatusTab}">
+                <VerticalStackLayout Padding="28,24" Spacing="20" MaximumWidthRequest="880" HorizontalOptions="Fill">
+                    <Border BackgroundColor="White"
+                            Stroke="#CBD5E1"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 16"
+                            Padding="24">
+                        <VerticalStackLayout Spacing="16">
+                            <Label Text="📡 Consulta de Estado Operativo de Vuelos en Vivo"
+                                   FontSize="22"
+                                   FontAttributes="Bold"
+                                   TextColor="#0B1B3D" />
+                            <Label Text="Verifica horarios de salida, llegada, puerta de embarque y terminal en tiempo real (UTC-05:00)"
+                                   FontSize="13"
+                                   TextColor="#64748B" />
+
+                            <!-- Quick Flight Pills -->
+                            <HorizontalStackLayout Spacing="10">
+                                <Button Text="AC1401 (UIO ➔ GYE)"
+                                        Command="{Binding QuickFlightStatusCommand}"
+                                        CommandParameter="AC1401"
+                                        BackgroundColor="#EFF6FF"
+                                        TextColor="#1D4ED8"
+                                        FontAttributes="Bold"
+                                        CornerRadius="8" />
+                                <Button Text="AC1402 (GYE ➔ UIO)"
+                                        Command="{Binding QuickFlightStatusCommand}"
+                                        CommandParameter="AC1402"
+                                        BackgroundColor="#EFF6FF"
+                                        TextColor="#1D4ED8"
+                                        FontAttributes="Bold"
+                                        CornerRadius="8" />
+                                <Button Text="AC1501 (UIO ➔ CUE)"
+                                        Command="{Binding QuickFlightStatusCommand}"
+                                        CommandParameter="AC1501"
+                                        BackgroundColor="#EFF6FF"
+                                        TextColor="#1D4ED8"
+                                        FontAttributes="Bold"
+                                        CornerRadius="8" />
+                                <Button Text="AC1601 (GYE ➔ CUE)"
+                                        Command="{Binding QuickFlightStatusCommand}"
+                                        CommandParameter="AC1601"
+                                        BackgroundColor="#EFF6FF"
+                                        TextColor="#1D4ED8"
+                                        FontAttributes="Bold"
+                                        CornerRadius="8" />
+                            </HorizontalStackLayout>
+
+                            <Grid ColumnDefinitions="2*,1.5*,Auto" ColumnSpacing="12">
+                                <Entry Grid.Column="0"
+                                       Text="{Binding StatusFlightNumber}"
+                                       Placeholder="Número de vuelo (ej. AC1401)"
+                                       TextColor="#0F172A"
+                                       FontAttributes="Bold" />
+                                <DatePicker Grid.Column="1"
+                                            Date="{Binding StatusFlightDate}"
+                                            Format="yyyy-MM-dd"
+                                            TextColor="#0F172A" />
+                                <Button Grid.Column="2"
+                                        Text="Consultar Estado"
+                                        Command="{Binding QueryFlightStatusCommand}"
+                                        BackgroundColor="#E8114B"
+                                        TextColor="White"
+                                        FontAttributes="Bold"
+                                        CornerRadius="8"
+                                        Padding="20,12" />
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- Flight Status Result Card -->
+                    <Border IsVisible="{Binding HasFlightStatusResult}"
+                            BackgroundColor="White"
+                            Stroke="#CBD5E1"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 16"
+                            Padding="24">
+                        <VerticalStackLayout Spacing="16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Grid.Column="0"
+                                       Text="{Binding FlightStatusResult.FlightNumber, StringFormat='Vuelo {0} • Airbus A320'}"
+                                       FontSize="22"
+                                       FontAttributes="Bold"
+                                       TextColor="#0B1B3D" />
+                                <Border Grid.Column="1"
+                                        BackgroundColor="#DCFCE7"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 8"
+                                        Padding="14,6">
+                                    <Label Text="{Binding FlightStatusResult.Status}"
+                                           TextColor="#15803D"
+                                           FontAttributes="Bold"
+                                           FontSize="14" />
+                                </Border>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="14">
+                                <Border Grid.Column="0" BackgroundColor="#F8FAFC" Stroke="#E2E8F0" StrokeShape="RoundRectangle 10" Padding="14">
+                                    <VerticalStackLayout Spacing="4">
+                                        <Label Text="SALIDA PROGRAMADA" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Label Text="{Binding FlightStatusResult.Departure.IataCode}" FontSize="20" FontAttributes="Bold" TextColor="#E8114B" />
+                                        <Label Text="{Binding FlightStatusResult.Departure.At}" FontSize="12" TextColor="#0F172A" />
+                                    </VerticalStackLayout>
+                                </Border>
+
+                                <Border Grid.Column="1" BackgroundColor="#F8FAFC" Stroke="#E2E8F0" StrokeShape="RoundRectangle 10" Padding="14">
+                                    <VerticalStackLayout Spacing="4">
+                                        <Label Text="TERMINAL Y PUERTA" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Label Text="{Binding FlightStatusResult.Terminal, StringFormat='Terminal: {0}'}" FontSize="16" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                        <Label Text="{Binding FlightStatusResult.Gate, StringFormat='Puerta: {0}'}" FontSize="14" FontAttributes="Bold" TextColor="#0284C7" />
+                                    </VerticalStackLayout>
+                                </Border>
+
+                                <Border Grid.Column="2" BackgroundColor="#F8FAFC" Stroke="#E2E8F0" StrokeShape="RoundRectangle 10" Padding="14">
+                                    <VerticalStackLayout Spacing="4">
+                                        <Label Text="LLEGADA ESTIMADA" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                        <Label Text="{Binding FlightStatusResult.Arrival.IataCode}" FontSize="20" FontAttributes="Bold" TextColor="#0284C7" />
+                                        <Label Text="{Binding FlightStatusResult.Arrival.At}" FontSize="12" TextColor="#0F172A" />
+                                    </VerticalStackLayout>
+                                </Border>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+            </ScrollView>
+
+            <!-- ===================================================== -->
+            <!-- MODAL 1: INTERACTIVE AIRBUS A320 SEATMAP OVERLAY      -->
+            <!-- ===================================================== -->
+            <Grid IsVisible="{Binding IsSeatMapVisible}"
+                  BackgroundColor="#BF0B1B3D"
+                  Padding="28">
+                <Border BackgroundColor="White"
+                        Stroke="#CBD5E1"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 18"
+                        MaximumWidthRequest="880"
+                        MaximumHeightRequest="760"
+                        HorizontalOptions="Center"
+                        VerticalOptions="Center"
+                        Padding="24">
+                    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="14">
+
+                        <!-- Modal Header -->
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                            <VerticalStackLayout Grid.Column="0" Spacing="2">
+                                <Label Text="{Binding SelectedFare.FlightNumber, StringFormat='💺 Selección de Asiento — Airbus A320 (Vuelo {0})'}"
+                                       FontSize="20"
+                                       FontAttributes="Bold"
+                                       TextColor="#0B1B3D" />
+                                <Label Text="{Binding SelectedFare.DisplayTitle, StringFormat='Tarifa seleccionada: {0} • Filas 1-3 Premium Economy | Filas 4-24 Economy'}"
+                                       FontSize="12"
+                                       TextColor="#64748B" />
+                            </VerticalStackLayout>
+                            <Button Grid.Column="1"
+                                    Text="✕ Cerrar"
+                                    Command="{Binding CloseSeatMapCommand}"
+                                    BackgroundColor="#F1F5F9"
+                                    TextColor="#475569"
+                                    FontAttributes="Bold"
+                                    CornerRadius="8" />
+                        </Grid>
+
+                        <!-- Seat Legend -->
+                        <HorizontalStackLayout Grid.Row="1" Spacing="16" HorizontalOptions="Center">
+                            <HorizontalStackLayout Spacing="6">
+                                <BoxView WidthRequest="16" HeightRequest="16" Color="#EDE9FE" CornerRadius="4" />
+                                <Label Text="Premium (Filas 1-3)" FontSize="12" TextColor="#475569" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Spacing="6">
+                                <BoxView WidthRequest="16" HeightRequest="16" Color="#E0F2FE" CornerRadius="4" />
+                                <Label Text="Economy (Filas 4-24)" FontSize="12" TextColor="#475569" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Spacing="6">
+                                <BoxView WidthRequest="16" HeightRequest="16" Color="#E8114B" CornerRadius="4" />
+                                <Label Text="Tu Asiento Seleccionado" FontSize="12" FontAttributes="Bold" TextColor="#E8114B" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Spacing="6">
+                                <BoxView WidthRequest="16" HeightRequest="16" Color="#FDE68A" CornerRadius="4" />
+                                <Label Text="Bloqueado (HELD)" FontSize="12" TextColor="#475569" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Spacing="6">
+                                <BoxView WidthRequest="16" HeightRequest="16" Color="#CBD5E1" CornerRadius="4" />
+                                <Label Text="Ocupado (BOOKED)" FontSize="12" TextColor="#475569" />
+                            </HorizontalStackLayout>
+                        </HorizontalStackLayout>
+
+                        <!-- Scrollable 24-Row A320 Cabin Grid -->
+                        <Border Grid.Row="2"
+                                BackgroundColor="#F8FAFC"
+                                Stroke="#E2E8F0"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="16">
+                            <CollectionView ItemsSource="{Binding SeatRows}"
+                                            SelectionMode="None">
+                                <CollectionView.ItemsLayout>
+                                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                                </CollectionView.ItemsLayout>
+                                <CollectionView.ItemTemplate>
+                                    <DataTemplate x:DataType="models:SeatRowVisual">
+                                        <Grid ColumnDefinitions="90,52,52,52,44,52,52,52"
+                                              ColumnSpacing="6"
+                                              HorizontalOptions="Center"
+                                              VerticalOptions="Center">
+
+                                            <Border Grid.Column="0"
+                                                    BackgroundColor="#E2E8F0"
+                                                    StrokeThickness="0"
+                                                    StrokeShape="RoundRectangle 6"
+                                                    Padding="6,4"
+                                                    VerticalOptions="Center">
+                                                <Label Text="{Binding CabinBadge}"
+                                                       FontSize="10"
+                                                       FontAttributes="Bold"
+                                                       TextColor="#334155"
+                                                       HorizontalTextAlignment="Center" />
+                                            </Border>
+
+                                            <Button Grid.Column="1"
+                                                    Text="{Binding SeatA.SeatNumber}"
+                                                    BackgroundColor="{Binding SeatA.BackgroundColor}"
+                                                    TextColor="{Binding SeatA.TextColor}"
+                                                    Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectSeatCellCommand}"
+                                                    CommandParameter="{Binding SeatA}"
+                                                    FontAttributes="Bold"
+                                                    FontSize="11"
+                                                    Padding="0"
+                                                    HeightRequest="36" />
+
+                                            <Button Grid.Column="2"
+                                                    Text="{Binding SeatB.SeatNumber}"
+                                                    BackgroundColor="{Binding SeatB.BackgroundColor}"
+                                                    TextColor="{Binding SeatB.TextColor}"
+                                                    Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectSeatCellCommand}"
+                                                    CommandParameter="{Binding SeatB}"
+                                                    FontAttributes="Bold"
+                                                    FontSize="11"
+                                                    Padding="0"
+                                                    HeightRequest="36" />
+
+                                            <Button Grid.Column="3"
+                                                    Text="{Binding SeatC.SeatNumber}"
+                                                    BackgroundColor="{Binding SeatC.BackgroundColor}"
+                                                    TextColor="{Binding SeatC.TextColor}"
+                                                    Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectSeatCellCommand}"
+                                                    CommandParameter="{Binding SeatC}"
+                                                    FontAttributes="Bold"
+                                                    FontSize="11"
+                                                    Padding="0"
+                                                    HeightRequest="36" />
+
+                                            <!-- Aisle -->
+                                            <Label Grid.Column="4"
+                                                   Text="{Binding RowNumber, StringFormat='F{0}'}"
+                                                   FontSize="11"
+                                                   FontAttributes="Bold"
+                                                   TextColor="#64748B"
+                                                   HorizontalTextAlignment="Center"
+                                                   VerticalOptions="Center" />
+
+                                            <Button Grid.Column="5"
+                                                    Text="{Binding SeatD.SeatNumber}"
+                                                    BackgroundColor="{Binding SeatD.BackgroundColor}"
+                                                    TextColor="{Binding SeatD.TextColor}"
+                                                    Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectSeatCellCommand}"
+                                                    CommandParameter="{Binding SeatD}"
+                                                    FontAttributes="Bold"
+                                                    FontSize="11"
+                                                    Padding="0"
+                                                    HeightRequest="36" />
+
+                                            <Button Grid.Column="6"
+                                                    Text="{Binding SeatE.SeatNumber}"
+                                                    BackgroundColor="{Binding SeatE.BackgroundColor}"
+                                                    TextColor="{Binding SeatE.TextColor}"
+                                                    Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectSeatCellCommand}"
+                                                    CommandParameter="{Binding SeatE}"
+                                                    FontAttributes="Bold"
+                                                    FontSize="11"
+                                                    Padding="0"
+                                                    HeightRequest="36" />
+
+                                            <Button Grid.Column="7"
+                                                    Text="{Binding SeatF.SeatNumber}"
+                                                    BackgroundColor="{Binding SeatF.BackgroundColor}"
+                                                    TextColor="{Binding SeatF.TextColor}"
+                                                    Command="{Binding Source={x:Reference RootPage}, Path=BindingContext.SelectSeatCellCommand}"
+                                                    CommandParameter="{Binding SeatF}"
+                                                    FontAttributes="Bold"
+                                                    FontSize="11"
+                                                    Padding="0"
+                                                    HeightRequest="36" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </CollectionView.ItemTemplate>
+                            </CollectionView>
+                        </Border>
+
+                        <!-- Modal Footer -->
+                        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" VerticalOptions="Center">
+                            <HorizontalStackLayout Grid.Column="0" Spacing="12" VerticalOptions="Center">
+                                <Label Text="Asiento elegido:" FontSize="14" TextColor="#475569" VerticalOptions="Center" />
+                                <Border BackgroundColor="#E8114B" StrokeThickness="0" StrokeShape="RoundRectangle 8" Padding="12,4">
+                                    <Label Text="{Binding SelectedSeatNumber}" TextColor="White" FontAttributes="Bold" FontSize="16" />
+                                </Border>
+                                <Label Text="{Binding SelectedFare.TotalPrice, StringFormat='Total Tarifa: ${0} USD'}"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="#0B1B3D"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+
+                            <Button Grid.Column="1"
+                                    Text="Confirmar Asiento y Continuar al Pago ➔"
+                                    Command="{Binding ConfirmSeatAndHoldCommand}"
+                                    BackgroundColor="#E8114B"
+                                    TextColor="White"
+                                    FontAttributes="Bold"
+                                    FontSize="14"
+                                    CornerRadius="10"
+                                    Padding="20,12" />
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ===================================================== -->
+            <!-- MODAL 2: CHECKOUT & HOLD PAYMENT OVERLAY              -->
+            <!-- ===================================================== -->
+            <Grid IsVisible="{Binding IsCheckoutVisible}"
+                  BackgroundColor="#BF0B1B3D"
+                  Padding="28">
+                <Border BackgroundColor="White"
+                        Stroke="#CBD5E1"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 18"
+                        MaximumWidthRequest="760"
+                        HorizontalOptions="Center"
+                        VerticalOptions="Center"
+                        Padding="26">
+                    <ScrollView>
+                        <VerticalStackLayout Spacing="16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Grid.Column="0" Spacing="2">
+                                    <Label Text="💳 Confirmación de Pasajero y Pago (Hold Activo)"
+                                           FontSize="20"
+                                           FontAttributes="Bold"
+                                           TextColor="#0B1B3D" />
+                                    <Label Text="{Binding ActiveHold.HoldId, StringFormat='Hold ID activo (HELD): {0}'}"
+                                           FontSize="12"
+                                           FontAttributes="Bold"
+                                           TextColor="#059669" />
+                                </VerticalStackLayout>
+                                <Button Grid.Column="1"
+                                        Text="✕ Cancelar Hold"
+                                        Command="{Binding CloseCheckoutCommand}"
+                                        BackgroundColor="#FEE2E2"
+                                        TextColor="#B91C1C"
+                                        FontAttributes="Bold"
+                                        CornerRadius="8" />
+                            </Grid>
+
+                            <!-- Locked Fare Summary -->
+                            <Border BackgroundColor="#F0FDF4"
+                                    Stroke="#86EFAC"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 12"
+                                    Padding="16">
+                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                                    <VerticalStackLayout Grid.Column="0">
+                                        <Label Text="VUELO Y RUTA" FontSize="10" FontAttributes="Bold" TextColor="#166534" />
+                                        <Label Text="{Binding SelectedFare.FlightNumber}" FontSize="16" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                        <Label Text="{Binding SelectedFare.RouteLabel}" FontSize="12" TextColor="#334155" />
+                                    </VerticalStackLayout>
+                                    <VerticalStackLayout Grid.Column="1">
+                                        <Label Text="CABINA Y ASIENTO BLOQUEADO" FontSize="10" FontAttributes="Bold" TextColor="#166534" />
+                                        <Label Text="{Binding SelectedSeatNumber, StringFormat='Asiento {0}'}" FontSize="16" FontAttributes="Bold" TextColor="#E8114B" />
+                                        <Label Text="{Binding SelectedFare.DisplayTitle}" FontSize="12" TextColor="#334155" />
+                                    </VerticalStackLayout>
+                                    <VerticalStackLayout Grid.Column="2">
+                                        <Label Text="PRECIO CONGELADO (TTL 15M)" FontSize="10" FontAttributes="Bold" TextColor="#166534" />
+                                        <Label Text="{Binding ActiveHold.LockedPrice.Total, StringFormat='${0} USD'}" FontSize="20" FontAttributes="Bold" TextColor="#15803D" />
+                                        <Label Text="{Binding ActiveHold.ExpiresAt, StringFormat='Expira: {0}'}" FontSize="10" TextColor="#475569" />
+                                    </VerticalStackLayout>
+                                </Grid>
+                            </Border>
+
+                            <!-- Passenger Form -->
+                            <Label Text="Datos del Pasajero" FontSize="15" FontAttributes="Bold" TextColor="#0B1B3D" />
+                            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="12">
+                                <VerticalStackLayout Grid.Row="0" Grid.Column="0" Spacing="4">
+                                    <Label Text="NOMBRES" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Entry Text="{Binding PaxFirstName}" Placeholder="Ej. Diego" TextColor="#0F172A" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Row="0" Grid.Column="1" Spacing="4">
+                                    <Label Text="APELLIDOS" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Entry Text="{Binding PaxLastName}" Placeholder="Ej. Cevallos" TextColor="#0F172A" />
+                                </VerticalStackLayout>
+
+                                <VerticalStackLayout Grid.Row="1" Grid.Column="0" Spacing="4">
+                                    <Label Text="CÉDULA / PASAPORTE" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Entry Text="{Binding PaxDocNumber}" Placeholder="Ej. 1751030295" TextColor="#0F172A" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Row="1" Grid.Column="1" Spacing="4">
+                                    <Label Text="NACIONALIDAD (ISO 2 LETRAS)" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Entry Text="{Binding PaxNationality}" Placeholder="EC" MaxLength="2" TextColor="#0F172A" />
+                                </VerticalStackLayout>
+
+                                <VerticalStackLayout Grid.Row="2" Grid.Column="0" Spacing="4">
+                                    <Label Text="CORREO ELECTRÓNICO" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Entry Text="{Binding PaxEmail}" Placeholder="cliente@aerocache.ec" TextColor="#0F172A" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Row="2" Grid.Column="1" Spacing="4">
+                                    <Label Text="TELÉFONO" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Entry Text="{Binding PaxPhone}" Placeholder="+593991234567" TextColor="#0F172A" />
+                                </VerticalStackLayout>
+                            </Grid>
+
+                            <!-- Payment Reference -->
+                            <VerticalStackLayout Spacing="4">
+                                <Label Text="REFERENCIA DE PAGO AUTORIZADA (BANCO PICHINCHA / PASARELA)" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                                <Entry Text="{Binding PaymentReference}" TextColor="#0F172A" FontAttributes="Bold" />
+                            </VerticalStackLayout>
+
+                            <Button Text="✓ Confirmar Pago y Emitir Boleto Electrónico"
+                                    Command="{Binding ConfirmPaymentCommand}"
+                                    BackgroundColor="#E8114B"
+                                    TextColor="White"
+                                    FontAttributes="Bold"
+                                    FontSize="15"
+                                    CornerRadius="10"
+                                    Padding="20,14" />
+                        </VerticalStackLayout>
+                    </ScrollView>
+                </Border>
+            </Grid>
+
+            <!-- ===================================================== -->
+            <!-- MODAL 3: PURCHASE CONFIRMED (PNR + E-TICKET)          -->
+            <!-- ===================================================== -->
+            <Grid IsVisible="{Binding IsConfirmationVisible}"
+                  BackgroundColor="#BF0B1B3D"
+                  Padding="28">
+                <Border BackgroundColor="White"
+                        Stroke="#CBD5E1"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 18"
+                        MaximumWidthRequest="540"
+                        HorizontalOptions="Center"
+                        VerticalOptions="Center"
+                        Padding="28">
+                    <VerticalStackLayout Spacing="16" HorizontalOptions="Center">
+                        <Border BackgroundColor="#DCFCE7"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 30"
+                                Padding="18,8"
+                                HorizontalOptions="Center">
+                            <Label Text="✓ COMPRA CONFIRMADA • BOLETO EMITIDO"
+                                   TextColor="#15803D"
+                                   FontAttributes="Bold"
+                                   FontSize="12" />
+                        </Border>
+
+                        <Label Text="¡Tu vuelo en AEROCACHE está reservado!"
+                               FontSize="22"
+                               FontAttributes="Bold"
+                               TextColor="#0B1B3D"
+                               HorizontalTextAlignment="Center" />
+
+                        <Border BackgroundColor="#F8FAFC"
+                                Stroke="#CBD5E1"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="18">
+                            <VerticalStackLayout Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Label Text="Código PNR:" TextColor="#64748B" />
+                                    <Label Grid.Column="1" Text="{Binding ConfirmedBooking.Pnr}" FontSize="20" FontAttributes="Bold" TextColor="#E8114B" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Label Text="Boleto Electrónico IATA:" TextColor="#64748B" />
+                                    <Label Grid.Column="1" Text="{Binding ConfirmedETicket}" FontAttributes="Bold" TextColor="#059669" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Label Text="Asiento Asignado:" TextColor="#64748B" />
+                                    <Label Grid.Column="1" Text="{Binding SelectedSeatNumber}" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Label Text="Total Pagado:" TextColor="#64748B" />
+                                    <Label Grid.Column="1" Text="{Binding ConfirmedBooking.GrandTotal.Total, StringFormat='${0} USD'}" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                </Grid>
+                            </VerticalStackLayout>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                            <Button Grid.Column="0"
+                                    Text="✓ Hacer Check-in Ahora"
+                                    Command="{Binding CheckInFromConfirmationCommand}"
+                                    BackgroundColor="#00A88F"
+                                    TextColor="White"
+                                    FontAttributes="Bold"
+                                    CornerRadius="10"
+                                    Padding="14,12" />
+                            <Button Grid.Column="1"
+                                    Text="Ir a Mis Viajes ➔"
+                                    Command="{Binding CloseConfirmationCommand}"
+                                    BackgroundColor="#0B1B3D"
+                                    TextColor="White"
+                                    FontAttributes="Bold"
+                                    CornerRadius="10"
+                                    Padding="14,12" />
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+            </Grid>
+
+            <!-- ===================================================== -->
+            <!-- MODAL 4: DIGITAL BOARDING PASS OVERLAY                -->
+            <!-- ===================================================== -->
+            <Grid IsVisible="{Binding IsBoardingPassVisible}"
+                  BackgroundColor="#BF0B1B3D"
+                  Padding="28">
+                <Border BackgroundColor="White"
+                        Stroke="#CBD5E1"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 18"
+                        MaximumWidthRequest="480"
+                        HorizontalOptions="Center"
+                        VerticalOptions="Center"
+                        Padding="0">
+                    <VerticalStackLayout Spacing="0">
+                        <Grid BackgroundColor="#0B1B3D" Padding="20" ColumnDefinitions="*,Auto">
+                            <VerticalStackLayout Grid.Column="0">
+                                <Label Text="✈ AEROCACHE AIRLINES" TextColor="#E8114B" FontAttributes="Bold" FontSize="12" />
+                                <Label Text="TARJETA DE EMBARQUE DIGITAL" TextColor="White" FontAttributes="Bold" FontSize="18" />
+                            </VerticalStackLayout>
+                            <Border Grid.Column="1" BackgroundColor="#059669" StrokeShape="RoundRectangle 6" Padding="10,4" VerticalOptions="Center">
+                                <Label Text="CHECKED-IN" TextColor="White" FontAttributes="Bold" FontSize="11" />
+                            </Border>
+                        </Grid>
+
+                        <VerticalStackLayout Padding="22" Spacing="14">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Grid.Column="0">
+                                    <Label Text="PASAJERO" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Label Text="{Binding ActiveBoardingPass.PassengerName}" FontSize="17" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="1">
+                                    <Label Text="ASIENTO" FontSize="10" FontAttributes="Bold" TextColor="#64748B" />
+                                    <Label Text="{Binding ActiveBoardingPass.SeatNumber}" FontSize="22" FontAttributes="Bold" TextColor="#E8114B" />
+                                </VerticalStackLayout>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+                                <Border Grid.Column="0" BackgroundColor="#F8FAFC" Stroke="#E2E8F0" StrokeShape="RoundRectangle 8" Padding="10">
+                                    <VerticalStackLayout>
+                                        <Label Text="VUELO" FontSize="10" TextColor="#64748B" />
+                                        <Label Text="{Binding ActiveBoardingPass.FlightNumber}" FontAttributes="Bold" TextColor="#0B1B3D" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Grid.Column="1" BackgroundColor="#F8FAFC" Stroke="#E2E8F0" StrokeShape="RoundRectangle 8" Padding="10">
+                                    <VerticalStackLayout>
+                                        <Label Text="PUERTA" FontSize="10" TextColor="#64748B" />
+                                        <Label Text="{Binding ActiveBoardingPass.Gate}" FontAttributes="Bold" TextColor="#0284C7" />
+                                    </VerticalStackLayout>
+                                </Border>
+                                <Border Grid.Column="2" BackgroundColor="#F8FAFC" Stroke="#E2E8F0" StrokeShape="RoundRectangle 8" Padding="10">
+                                    <VerticalStackLayout>
+                                        <Label Text="GRUPO" FontSize="10" TextColor="#64748B" />
+                                        <Label Text="{Binding ActiveBoardingPass.BoardingGroup}" FontAttributes="Bold" TextColor="#059669" />
+                                    </VerticalStackLayout>
+                                </Border>
+                            </Grid>
+
+                            <!-- Visual Barcode / QR Box -->
+                            <Border BackgroundColor="#0F172A"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 10"
+                                    Padding="16">
+                                <VerticalStackLayout Spacing="6" HorizontalOptions="Center">
+                                    <Label Text="█▌▐██▌▐▌██▐▌██▌▐██▌▐▌██▐▌██▌▐█"
+                                           TextColor="White"
+                                           FontSize="20"
+                                           HorizontalTextAlignment="Center" />
+                                    <Label Text="{Binding ActiveBoardingPass.BarcodePayload}"
+                                           TextColor="#38BDF8"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           HorizontalTextAlignment="Center" />
+                                </VerticalStackLayout>
+                            </Border>
+
+                            <Button Text="Cerrar Pase de Abordar"
+                                    Command="{Binding CloseBoardingPassCommand}"
+                                    BackgroundColor="#E8114B"
+                                    TextColor="White"
+                                    FontAttributes="Bold"
+                                    CornerRadius="10"
+                                    Padding="14,10" />
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+            </Grid>
+
+            <!-- ===================================================== -->
+            <!-- MODAL 5: CLIENT LOGIN OVERLAY                         -->
+            <!-- ===================================================== -->
+            <Grid IsVisible="{Binding IsAuthModalVisible}"
+                  BackgroundColor="#BF0B1B3D"
+                  Padding="28">
+                <Border BackgroundColor="White"
+                        Stroke="#CBD5E1"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 18"
+                        MaximumWidthRequest="440"
+                        HorizontalOptions="Center"
+                        VerticalOptions="Center"
+                        Padding="26">
+                    <VerticalStackLayout Spacing="14">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Grid.Column="0"
+                                   Text="👤 Cuenta de Cliente AEROCACHE"
+                                   FontSize="18"
+                                   FontAttributes="Bold"
+                                   TextColor="#0B1B3D"
+                                   VerticalOptions="Center" />
+                            <Button Grid.Column="1"
+                                    Text="✕"
+                                    Command="{Binding CloseAuthModalCommand}"
+                                    BackgroundColor="#F1F5F9"
+                                    TextColor="#475569"
+                                    CornerRadius="8" />
+                        </Grid>
+
+                        <Label Text="Ingresa con tu cuenta de pasajero frecuente para autocompletar tus datos y consultar tus viajes."
+                               FontSize="12"
+                               TextColor="#64748B" />
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="CORREO ELECTRÓNICO" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                            <Entry Text="{Binding LoginEmail}" Placeholder="diego.cevallos@gmail.com" TextColor="#0F172A" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Spacing="4">
+                            <Label Text="CONTRASEÑA" FontSize="11" FontAttributes="Bold" TextColor="#64748B" />
+                            <Entry Text="{Binding LoginPassword}" IsPassword="True" Placeholder="cliente123" TextColor="#0F172A" />
+                        </VerticalStackLayout>
+
+                        <Button Text="Iniciar Sesión"
+                                Command="{Binding LoginCommand}"
+                                BackgroundColor="#E8114B"
+                                TextColor="White"
+                                FontAttributes="Bold"
+                                CornerRadius="10"
+                                Padding="14,12" />
+
+                        <Button IsVisible="{Binding IsLoggedIn}"
+                                Text="Cerrar Sesión Actual"
+                                Command="{Binding LogoutCommand}"
+                                BackgroundColor="#FEE2E2"
+                                TextColor="#B91C1C"
+                                FontAttributes="Bold"
+                                CornerRadius="10"
+                                Padding="14,10" />
+                    </VerticalStackLayout>
+                </Border>
+            </Grid>
+
+        </Grid>
+
+        <!-- ========================================================= -->
+        <!-- 4. BOTTOM STATUS BAR                                      -->
+        <!-- ========================================================= -->
+        <Grid Grid.Row="3"
+              BackgroundColor="#071229"
+              Padding="24,8"
+              ColumnDefinitions="*,Auto">
+            <Label Grid.Column="0"
+                   Text="{Binding StatusMessage}"
+                   TextColor="#94A3B8"
+                   FontSize="12"
+                   VerticalOptions="Center" />
+            <Label Grid.Column="1"
+                   Text="AEROCACHE EQ10 • Microsoft .NET MAUI Native Client (XAML + MVVM) • OpenAPI v2"
+                   TextColor="#64748B"
+                   FontSize="11"
+                   VerticalOptions="Center" />
+        </Grid>
+
+    </Grid>
+</ContentPage>

@@ -195,6 +195,45 @@ flowchart LR
 
 ---
 
+## 📱 Migración del Frontend del Cliente Final a Microsoft .NET MAUI (`Aerocache.Maui`)
+
+El portal que visualiza el cliente final ha sido migrado íntegramente a **Microsoft .NET MAUI (.NET 9 Multi-platform App UI)** utilizando controles nativos **XAML** y arquitectura **MVVM (`INotifyPropertyChanged` + `ICommand`)** para **Windows Desktop (WinUI 3)** y **Android**.
+
+```mermaid
+flowchart LR
+    subgraph MAUI["Aerocache.Maui (.NET MAUI Nativo - XAML + MVVM)"]
+        V_Search["Tab 1: Comprar Vuelos\n(UIO / GYE / CUE + Tarifas Light, Plus, Top)"]
+        V_SeatMap["Modal: Mapa de Asientos Airbus A320\n(Filas 1-3 Premium | Filas 4-24 Economy)"]
+        V_Checkout["Modal: Checkout & Pago con Hold\n(Bloqueo TTL 15m + Emisión PNR y Boleto 045)"]
+        V_Bookings["Tab 2: Mis Viajes & Postventa\n(Check-in 1-Clic, Pase QR, Cambio Asiento, Cancelación)"]
+        V_Status["Tab 3: Estado de Vuelo en Vivo\n(Horarios -05:00, Puerta y Terminal)"]
+        VM["MainViewModel (MVVM DataBinding)"]
+        Client["AerocacheApiClient (HttpClient)"]
+    end
+
+    subgraph Backend["Backend AEROCACHE (Switch 1-Clic en UI)"]
+        Render["🌐 Producción: https://apivuelosv1diegocevallos.onrender.com"]
+        Local["💻 Localhost: http://localhost:5200"]
+    end
+
+    V_Search & V_SeatMap & V_Checkout & V_Bookings & V_Status <--> VM
+    VM --> Client
+    Client -->|"REST JSON (Contrato v2)"| Render & Local
+```
+
+### 📍 Estructura del Proyecto `Aerocache.Maui`
+
+| Archivo en `Aerocache.Maui` | Rol en la Arquitectura .NET MAUI |
+| :--- | :--- |
+| `Aerocache.Maui/Aerocache.Maui.csproj` | Proyecto `.NET MAUI` (`UseMaui=true`, `WindowsPackageType=None`) compatible con Windows Desktop (`net9.0-windows10.0.19041.0`) y Android (`net9.0-android`). |
+| `Aerocache.Maui/MainPage.xaml` | Interfaz gráfica 100% nativa en XAML con identidad visual LATAM/AEROCACHE (`#0B1B3D` Navy y `#E8114B` Coral), buscador, tarjetas de cabina, grilla de 24 filas del Airbus A320, checkout, gestión de reservas y tarjeta de embarque digital. |
+| `Aerocache.Maui/ViewModels/MainViewModel.cs` | ViewModel MVVM que orquesta el estado reactivo, selección de asientos, creación y liberación de Holds (`Idempotency-Key` único), pagos, check-in y postventa. |
+| `Aerocache.Maui/Services/AerocacheApiClient.cs` | Cliente HTTP tipado conectado por defecto a producción en Render (`https://apivuelosv1diegocevallos.onrender.com`) con selector en vivo hacia `http://localhost:5200`. |
+| `Aerocache.Maui/Models/MauiModels.cs` | Modelos de datos y celdas reactivas del mapa de asientos (`SeatCellVisual`, `FlightCardItem`, `HoldResponseDto`, `BookingDetailDto`, `BoardingPassItemDto`). |
+| `Ejecutar-Aerocache-MAUI.bat` | Lanzador directo de escritorio en 1 clic para ejecutar la aplicación nativa de Windows. |
+
+---
+
 ## 🏛️ Estructura Completa del Repositorio
 
 ```text

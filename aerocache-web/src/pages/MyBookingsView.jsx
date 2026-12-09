@@ -37,13 +37,15 @@ export default function MyBookingsView({
   const [seatMapData, setSeatMapData] = useState(null);
 
   // Load bookings for current buyer
-  const loadUserBookings = async () => {
+  const loadUserBookings = async (silent = false) => {
     if (!currentUser?.email) {
       setUserBookings([]);
       return;
     }
-    setLoadingUserBookings(true);
-    setUserBookingsError(null);
+    if (!silent) {
+      setLoadingUserBookings(true);
+      setUserBookingsError(null);
+    }
     try {
       const items = await getMyBookings(currentUser.email);
 
@@ -82,16 +84,48 @@ export default function MyBookingsView({
 
       setUserBookings(items || []);
     } catch (err) {
-      console.error('Error al cargar vuelos del usuario:', err);
-      setUserBookingsError(err.message);
+      if (!silent) {
+        console.error('Error al cargar vuelos del usuario:', err);
+        setUserBookingsError(err.message);
+      }
     } finally {
-      setLoadingUserBookings(false);
+      if (!silent) {
+        setLoadingUserBookings(false);
+      }
     }
   };
 
   useEffect(() => {
     loadUserBookings();
   }, [currentUser]);
+
+  // Sincronización en tiempo real de Mis Reservas y detalle activo cada 4 segundos (sin F5)
+  useEffect(() => {
+    const syncBookingsLive = async () => {
+      if (document.hidden) return;
+      if (currentUser?.email) {
+        await loadUserBookings(true);
+      }
+      if (booking?.bookingId) {
+        try {
+          const freshDetail = await getBookingDetail(booking.bookingId);
+          setBooking(freshDetail);
+        } catch {
+          // Ignorar fallo transitorio en polling silencioso
+        }
+      }
+    };
+
+    const timer = setInterval(syncBookingsLive, 4000);
+    window.addEventListener('focus', syncBookingsLive);
+    document.addEventListener('visibilitychange', syncBookingsLive);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', syncBookingsLive);
+      document.removeEventListener('visibilitychange', syncBookingsLive);
+    };
+  }, [currentUser, booking?.bookingId]);
 
   useEffect(() => {
     if (targetPnr) {

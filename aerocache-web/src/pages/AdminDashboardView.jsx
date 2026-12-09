@@ -127,6 +127,34 @@ export default function AdminDashboardView({ onLogout }) {
     }
   }, [adminUser]);
 
+  // Sincronización en tiempo real del Panel de Administración cada 5 segundos (sin F5)
+  useEffect(() => {
+    if (!adminUser) return;
+
+    const syncAdminLive = async () => {
+      if (document.hidden) return;
+      await loadStats(true);
+      if (selectedFlightForPax?.flightNumber) {
+        try {
+          const list = await getFlightPassengers(selectedFlightForPax.flightNumber);
+          setFlightPaxList(list);
+        } catch {
+          // Ignorar fallo transitorio
+        }
+      }
+    };
+
+    const timer = setInterval(syncAdminLive, 5000);
+    window.addEventListener('focus', syncAdminLive);
+    document.addEventListener('visibilitychange', syncAdminLive);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', syncAdminLive);
+      document.removeEventListener('visibilitychange', syncAdminLive);
+    };
+  }, [adminUser, selectedFlightForPax?.flightNumber]);
+
   useEffect(() => {
     if (adminUser && subTab === 'routes') {
       loadRoutes();
@@ -205,17 +233,23 @@ export default function AdminDashboardView({ onLogout }) {
     }
   };
 
-  const loadStats = async () => {
-    setLoadingStats(true);
-    setStatsError(null);
+  const loadStats = async (silent = false) => {
+    if (!silent) {
+      setLoadingStats(true);
+      setStatsError(null);
+    }
     try {
       const data = await getAdminDashboardStats();
       setStats(data);
       setLastRefreshed(new Date().toLocaleTimeString('es-EC'));
     } catch (err) {
-      setStatsError(err.message);
+      if (!silent) {
+        setStatsError(err.message);
+      }
     } finally {
-      setLoadingStats(false);
+      if (!silent) {
+        setLoadingStats(false);
+      }
     }
   };
 

@@ -49,12 +49,87 @@ export default function App() {
   // SeatMap modal state
   const [seatMapOpen, setSeatMapOpen] = useState(false);
   const [seatMapData, setSeatMapData] = useState(null);
+  const [activeSeatMapTarget, setActiveSeatMapTarget] = useState(null);
   const [outboundSeatMapData, setOutboundSeatMapData] = useState(null);
   const [returnSeatMapData, setReturnSeatMapData] = useState(null);
   const [selectedSeat, setSelectedSeat] = useState(null);
   const [assignedSeatsMap, setAssignedSeatsMap] = useState({});
   const [assignedOutboundSeatsMap, setAssignedOutboundSeatsMap] = useState({});
   const [assignedReturnSeatsMap, setAssignedReturnSeatsMap] = useState({});
+
+  // Sincronización en tiempo real del Mapa de Asientos cada 3 segundos (sin necesidad de F5)
+  useEffect(() => {
+    if (!seatMapOpen) return;
+
+    const refreshSeatMapsSilently = async () => {
+      if (document.hidden) return;
+      try {
+        if (tripType === 'roundtrip' && selectedOutboundFare && selectedReturnFare) {
+          const outSegId = selectedOutboundFare.segment?.segmentId || `SEG-${selectedOutboundFare.offerId.replace('OFF-', '')}`;
+          const retSegId = selectedReturnFare.segment?.segmentId || `SEG-${selectedReturnFare.offerId.replace('OFF-', '')}`;
+          const [outMap, retMap] = await Promise.all([
+            getSeatMap(selectedOutboundFare.offerId, outSegId),
+            getSeatMap(selectedReturnFare.offerId, retSegId)
+          ]);
+          setOutboundSeatMapData(outMap);
+          setReturnSeatMapData(retMap);
+        } else if (activeSeatMapTarget?.offerId) {
+          const freshMap = await getSeatMap(activeSeatMapTarget.offerId, activeSeatMapTarget.segmentId);
+          setSeatMapData(freshMap);
+        }
+      } catch (err) {
+        console.warn('Actualización silenciosa de mapa de asientos:', err);
+      }
+    };
+
+    const timer = setInterval(refreshSeatMapsSilently, 3000);
+    return () => clearInterval(timer);
+  }, [seatMapOpen, tripType, activeSeatMapTarget, selectedOutboundFare, selectedReturnFare]);
+
+  // Sincronización en tiempo real de resultados de búsqueda cada 8 segundos y al volver a la pestaña (sin F5)
+  useEffect(() => {
+    if (activeTab !== 'search' || !lastSearchParams || checkoutOpen) return;
+
+    const refreshSearchSilently = async () => {
+      if (document.hidden) return;
+      try {
+        if (lastSearchParams.tripType === 'roundtrip') {
+          const [outData, retData] = await Promise.all([
+            searchFlights({
+              origin: lastSearchParams.origin,
+              destination: lastSearchParams.destination,
+              departureDate: lastSearchParams.departureDate,
+              passengers: lastSearchParams.passengers
+            }),
+            searchFlights({
+              origin: lastSearchParams.destination,
+              destination: lastSearchParams.origin,
+              departureDate: lastSearchParams.returnDate,
+              passengers: lastSearchParams.passengers
+            })
+          ]);
+          setOutboundResults(outData);
+          setReturnResults(retData);
+        } else {
+          const data = await searchFlights(lastSearchParams);
+          setSearchResults(data);
+        }
+      } catch (err) {
+        console.warn('Actualización silenciosa de búsqueda:', err);
+      }
+    };
+
+    const timer = setInterval(refreshSearchSilently, 8000);
+    const onFocus = () => refreshSearchSilently();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [activeTab, lastSearchParams, checkoutOpen]);
 
   // Checkout & Hold state
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -149,6 +224,7 @@ export default function App() {
 
   const handleOpenSeatMap = async (offerId, segmentId) => {
     setIsBookingFlow(false);
+    setActiveSeatMapTarget({ offerId, segmentId });
     try {
       const data = await getSeatMap(offerId, segmentId);
       setSeatMapData(data);
@@ -301,6 +377,7 @@ export default function App() {
     setIsBookingFlow(true);
     try {
       const segId = fareInfo.segment?.segmentId || `SEG-${fareInfo.offerId.replace('OFF-', '')}`;
+      setActiveSeatMapTarget({ offerId: fareInfo.offerId, segmentId: segId });
       const data = await getSeatMap(fareInfo.offerId, segId);
       setSeatMapData(data);
       setSeatMapOpen(true);

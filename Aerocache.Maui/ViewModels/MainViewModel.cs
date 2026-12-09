@@ -582,6 +582,9 @@ public class MainViewModel : INotifyPropertyChanged
     // =========================================================
     // Initialization & Session Restore (Encrypted SecureStorage)
     // =========================================================
+    private bool _realtimeSyncStarted;
+    private int _syncTickCount;
+
     public async Task InitializeAsync()
     {
         var (savedUser, _) = await _sessionStore.LoadSessionAsync();
@@ -592,6 +595,199 @@ public class MainViewModel : INotifyPropertyChanged
 
         _ = _api.PingHealthAsync();
         await SearchFlightsAsync();
+        StartRealtimeSyncLoop();
+    }
+
+    /// <summary>
+    /// Sincronización automática en tiempo real (sin necesidad de refrescar manualmente):
+    /// - Cada 3s actualiza el mapa de asientos en vivo (HELD/BOOKED/AVAILABLE) sin perder selección ni scroll.
+    /// - Cada 6s actualiza Mis Reservas / detalle activo y Estado de Vuelo en vivo.
+    /// - Cada 12s actualiza silenciosamente los vuelos disponibles.
+    /// </summary>
+    private void StartRealtimeSyncLoop()
+    {
+        if (_realtimeSyncStarted) return;
+        _realtimeSyncStarted = true;
+
+        _ = Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+            while (await timer.WaitForNextTickAsync())
+            {
+                try
+                {
+                    if (IsBusy || IsCheckoutVisible || IsCancelQuoteVisible)
+                        continue;
+
+                    _syncTickCount++;
+
+                    if (IsSeatMapVisible && SelectedFare != null)
+                    {
+                        await RefreshSeatMapInPlaceAsync();
+                    }
+                    else if (IsBookingsTab && _syncTickCount % 2 == 0)
+                    {
+                        await RefreshBookingsSilentlyAsync();
+                    }
+                    else if (IsStatusTab && HasFlightStatusResult && _syncTickCount % 2 == 0)
+                    {
+                        await RefreshFlightStatusSilentlyAsync();
+                    }
+                    else if (IsSearchTab && !IsConfirmationVisible && !IsBoardingPassVisible && _syncTickCount % 4 == 0)
+                    {
+                        await RefreshSearchResultsSilentlyAsync();
+                    }
+                }
+                catch
+                {
+                    // El polling en segundo plano nunca interrumpe al usuario
+                }
+            }
+        });
+    }
+
+    private async Task RefreshSeatMapInPlaceAsync()
+    {
+        var fare = SelectedFare;
+        if (fare == null) return;
+
+        var seatMap = await _api.GetSeatMapAsync(fare.OfferId, fare.SegmentId, AerocacheApiClient.NewCorrelationId());
+        var freshLookup = seatMap.Cabins
+            .SelectMany(c => c.Rows)
+            .SelectMany(r => r.Seats)
+            .ToDictionary(s => s.SeatNumber, s => s, StringComparer.OrdinalIgnoreCase);
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            bool deselectedByConflict = false;
+            foreach (var row in SeatRows)
+            {
+                foreach (var cell in new[] { row.SeatA, row.SeatB, row.SeatC, row.SeatD, row.SeatE, row.SeatF })
+                {
+                    if (freshLookup.TryGetValue(cell.SeatNumber, out var fresh))
+                    {
+                        cell.IsAvailable = fresh.IsAvailable;
+                        cell.Status = fresh.Status;
+
+                        if (!fresh.IsAvailable && cell.IsSelected)
+                        {
+                            cell.IsSelected = false;
+                            _selectedSeatCells.Remove(cell);
+                            deselectedByConflict = true;
+                        }
+                    }
+                }
+            }
+
+            if (deselectedByConflict)
+            {
+                NotifySeatSelectionChanged();
+                ErrorMessage = "Uno de los asientos que elegiste acaba de ser tomado en vivo. Selecciona otro asiento libre.";
+                ErrorSupportCode = string.IsNullOrWhiteSpace(_activeCorrelationId) ? AerocacheApiClient.NewCorrelationId() : _activeCorrelationId;
+            }
+        });
+    }
+
+    private async Task RefreshBookingsSilentlyAsync()
+    {
+        string? emailFilter = CurrentUser?.Email;
+        bool hasManualFilter = !string.IsNullOrWhiteSpace(FilterPnr) && !string.IsNullOrWhiteSpace(FilterLastName);
+        if (string.IsNullOrWhiteSpace(emailFilter) && !hasManualFilter) return;
+
+        var corrId = AerocacheApiClient.NewCorrelationId();
+        var items = await _api.GetBookingsAsync(
+            hasManualFilter ? null : emailFilter,
+            FilterPnr,
+            FilterLastName,
+            corrId);
+
+        BookingDetailDto? refreshedDetail = null;
+        var activeDetailId = SelectedBookingDetail?.BookingId;
+        if (!string.IsNullOrWhiteSpace(activeDetailId))
+        {
+            refreshedDetail = await _api.GetBookingDetailAsync(activeDetailId, corrId);
+        }
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            MyBookings.Clear();
+            foreach (var item in items)
+            {
+                MyBookings.Add(item);
+            }
+
+            if (refreshedDetail != null && SelectedBookingDetail?.BookingId == refreshedDetail.BookingId)
+            {
+                SelectedBookingDetail = refreshedDetail;
+            }
+        });
+    }
+
+    private async Task RefreshFlightStatusSilentlyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(StatusFlightNumber)) return;
+        var fresh = await _api.GetFlightStatusAsync(StatusFlightNumber, StatusFlightDate.ToString("yyyy-MM-dd"), AerocacheApiClient.NewCorrelationId());
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            FlightStatusResult = fresh;
+        });
+    }
+
+    private async Task RefreshSearchResultsSilentlyAsync()
+    {
+        if (SelectedOrigin.Code == SelectedDestination.Code) return;
+        var dateStr = DepartureDate.ToString("yyyy-MM-dd");
+        var res = await _api.SearchFlightsAsync(SelectedOrigin.Code, SelectedDestination.Code, dateStr, AdultsCount, AerocacheApiClient.NewCorrelationId());
+
+        var newCards = new List<FlightCardItem>();
+        foreach (var offer in res.Offers)
+        {
+            var itin = offer.Itineraries.FirstOrDefault();
+            var seg = itin?.Segments.FirstOrDefault();
+            if (itin == null || seg == null) continue;
+
+            var card = new FlightCardItem
+            {
+                OfferId = offer.OfferId,
+                ItineraryId = itin.ItineraryId,
+                SegmentId = seg.SegmentId,
+                FlightNumber = seg.FlightNumber,
+                Aircraft = seg.Aircraft,
+                OriginIata = seg.Departure?.IataCode ?? SelectedOrigin.Code,
+                DestinationIata = seg.Arrival?.IataCode ?? SelectedDestination.Code,
+                DepartureTimeText = ExtractTime(seg.Departure?.At ?? ""),
+                ArrivalTimeText = ExtractTime(seg.Arrival?.At ?? ""),
+                DepartureDateText = dateStr,
+                DurationText = $"{seg.DurationMinutes} min • Directo",
+                StatusBadge = seg.Status
+            };
+
+            var pLight = FindPricingByFareBrand(itin.PricingOptions, "Light", "BASIC") ?? itin.PricingOptions.FirstOrDefault();
+            var pPlus = FindPricingByFareBrand(itin.PricingOptions, "Plus", "PLUS") ?? itin.PricingOptions.FirstOrDefault(p => p != pLight) ?? pLight;
+            var pTop = FindPricingByFareBrand(itin.PricingOptions, "Top", "TOP") ?? itin.PricingOptions.FirstOrDefault(p => p.CabinClass.Equals("PREMIUM_ECONOMY", StringComparison.OrdinalIgnoreCase)) ?? itin.PricingOptions.LastOrDefault();
+
+            card.LightOption = BuildFareOption(card, pLight, "LIGHT", "ECONOMY", "Light", "Bolso personal incluido", "Cambios con cargo", "#0284C7", AdultsCount);
+            card.PlusOption = BuildFareOption(card, pPlus, "PLUS (Recomendada)", "ECONOMY", "Plus", "Carry-on 10kg + Maleta 23kg", "Cambios sin penalidad", "#00A88F", AdultsCount);
+            card.TopOption = BuildFareOption(card, pTop, "TOP PREMIUM", "PREMIUM_ECONOMY", "Top", "Cabina Premium (Filas 1-3) + 23kg", "100% Reembolsable", "#E8114B", AdultsCount);
+            newCards.Add(card);
+        }
+
+        // Evitar parpadeo: solo reemplazar si cambió la cantidad de vuelos, estados o precios
+        string newSig = string.Join("|", newCards.Select(c => $"{c.OfferId}:{c.StatusBadge}:{c.LightOption.TotalPrice}:{c.PlusOption.TotalPrice}:{c.TopOption.TotalPrice}"));
+        string oldSig = string.Join("|", SearchResults.Select(c => $"{c.OfferId}:{c.StatusBadge}:{c.LightOption.TotalPrice}:{c.PlusOption.TotalPrice}:{c.TopOption.TotalPrice}"));
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (newSig != oldSig)
+            {
+                SearchResults.Clear();
+                foreach (var c in newCards)
+                {
+                    SearchResults.Add(c);
+                }
+            }
+            StatusMessage = $"🟢 En vivo ({DateTime.Now:HH:mm:ss}) • {SearchResults.Count} vuelos ({SelectedOrigin.Code} ➔ {SelectedDestination.Code})";
+        });
     }
 
     private void ApplyUserProfile(UserProfileDto user)

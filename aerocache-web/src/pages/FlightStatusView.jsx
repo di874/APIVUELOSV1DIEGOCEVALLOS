@@ -24,25 +24,49 @@ export default function FlightStatusView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const fetchStatus = async (fn) => {
+  const fetchStatus = async (fn, silent = false) => {
     const query = (fn || flightNumber).trim().toUpperCase();
     if (!query) return;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const data = await getFlightStatus(query);
       setStatusData(data);
     } catch (err) {
-      setError(err.message || 'No se pudo obtener el estado del vuelo');
-      setStatusData(null);
+      if (!silent) {
+        setError(err.message || 'No se pudo obtener el estado del vuelo');
+        setStatusData(null);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     fetchStatus('AC1401');
   }, []);
+
+  // Sincronización en tiempo real del Estado de Vuelo cada 5 segundos (sin F5)
+  useEffect(() => {
+    const syncStatusLive = () => {
+      if (document.hidden || !flightNumber.trim()) return;
+      fetchStatus(flightNumber, true);
+    };
+
+    const timer = setInterval(syncStatusLive, 5000);
+    window.addEventListener('focus', syncStatusLive);
+    document.addEventListener('visibilitychange', syncStatusLive);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', syncStatusLive);
+      document.removeEventListener('visibilitychange', syncStatusLive);
+    };
+  }, [flightNumber]);
 
   const handleSearch = (e) => {
     e.preventDefault();

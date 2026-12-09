@@ -331,11 +331,43 @@ public class SeatRowVisual
 public class SeatCellVisual : INotifyPropertyChanged
 {
     private bool _isSelected;
+    private bool _isAvailable = true;
+    private string _status = "AVAILABLE";
 
     public string SeatNumber { get; set; } = "";
-    public bool IsAvailable { get; set; } = true;
-    public string Status { get; set; } = "AVAILABLE";
     public bool IsPremium { get; set; }
+
+    public bool IsAvailable
+    {
+        get => _isAvailable;
+        set
+        {
+            if (_isAvailable != value)
+            {
+                _isAvailable = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(BackgroundColor));
+                OnPropertyChanged(nameof(TextColor));
+                OnPropertyChanged(nameof(BorderColor));
+            }
+        }
+    }
+
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            if (_status != value)
+            {
+                _status = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(BackgroundColor));
+                OnPropertyChanged(nameof(TextColor));
+                OnPropertyChanged(nameof(BorderColor));
+            }
+        }
+    }
 
     public bool IsSelected
     {

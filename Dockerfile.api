@@ -1,14 +1,13 @@
 FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
 WORKDIR /src
 
-# Copy solution and project files for caching restore layer
-COPY Aerocache.sln ./
+# Copy backend project files for caching restore layer (exclude MAUI desktop/mobile project)
 COPY Aerocache.API/Aerocache.API.csproj Aerocache.API/
 COPY Aerocache.Business/Aerocache.Business.csproj Aerocache.Business/
 COPY Aerocache.DataAccess/Aerocache.DataAccess.csproj Aerocache.DataAccess/
 COPY Aerocache.DataManagement/Aerocache.DataManagement.csproj Aerocache.DataManagement/
 
-RUN dotnet restore Aerocache.sln
+RUN dotnet restore Aerocache.API/Aerocache.API.csproj
 
 # Copy everything else and build
 COPY . .

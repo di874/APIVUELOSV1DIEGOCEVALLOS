@@ -248,8 +248,30 @@ flowchart LR
 | `Aerocache.Maui/ViewModels/MainViewModel.cs` | ViewModel MVVM con idempotencia única por compra, selección multi-pasajero, emparejamiento de pases por `passengerId` y cancelación en 2 pasos verificada en servidor. |
 | `Aerocache.Maui/Services/AerocacheApiClient.cs` | Cliente HTTP v2 con trazabilidad `X-Correlation-Id` en cada petición, sin secretos incrustados, apuntando a Render Cloud (con switch a `localhost:5200`). |
 | `Aerocache.Maui/Services/SecureSessionStore.cs` | Persistencia cifrada de sesión usando `SecureStorage.Default` (Android Keystore / Windows DPAPI). |
-| `.github/workflows/build-maui-apk.yml` | Pipeline CI/CD que corre pruebas, compila/firma el APK Android y lo publica en `releases/download/apk-latest/aerocache-maui-android.apk`. |
+| `.github/workflows/build-maui-apk.yml` | Pipeline CI/CD que compila/firma el APK Android y lo publica en `releases/download/apk-latest/aerocache-maui-android.apk`. |
 | `Ejecutar-Aerocache-MAUI.bat` | Lanzador directo de escritorio en 1 clic para ejecutar la aplicación nativa de Windows. |
+
+---
+
+## 🧭 Mapa Maestro: ¿Dónde Encontrar Cada Componente en el Repositorio?
+
+Tabla de navegación rápida para ubicar exactamente cada tema del curso (Semanas 6–16), cada patrón de integración y cada entregable del Reto 2 y Reto 3:
+
+| Tema / Componente | ¿Dónde está en el proyecto? (Ruta exacta) | Qué demuestra / Cómo verificarlo |
+| :--- | :--- | :--- |
+| **Interoperabilidad REST OpenAPI v2** | `vuelos-openapi-v2.yaml` y `Aerocache.API/Controllers/*` | Contrato OpenAPI 3.0 en `/swagger`, multi-prefijo (`/vuelos/*` y `/api/v2/vuelos/*`), RFC 7807 en `ProblemDetailsExceptionMiddleware.cs`. |
+| **Interoperabilidad SOAP Legacy (WSDL)** | `Aerocache.API/Soap/PostSaleSoapService.cs` y `Aerocache.API/Program.cs` (L159–160) | Endpoint WSDL vivo en `/services/postsale.asmx?wsdl` compartiendo la misma capa de negocio que REST. |
+| **Service Bus / RabbitMQ (CloudAMQP)** | `Aerocache.Business/Services/RabbitMqEventBus.cs` y `Aerocache.API/Workers/WebhookDispatcherWorker.cs` | Topic Exchange `aerocache.events`, cola operativa `aerocache.webhooks.queue` y cola de auditoría `aerocache.events.history` en CloudAMQP (`leopard.lmq.cloudamqp.com`). |
+| **API Gateway / Reverse Proxy** | `Aerocache.API/Program.cs` (Render Edge `$PORT`) y `aerocache-web/nginx.conf` (Docker Nginx) | Terminación TLS 1.3 en Render, proxy reverso Nginx, CORS, OAuth 2.0 (`/oauth2/token`) y manejo global de errores. |
+| **Integración de Datos (4 Esquemas + Outbox)** | `Aerocache.DataAccess/Context/AerocacheDbContext.cs` y `Aerocache.Business/Services/VuelosService.cs` | Esquemas `flights`, `offers`, `bookings`, `events` en Supabase PostgreSQL + feed incremental CloudEvents v1.0 en `GET /api/v2/vuelos/eventos?after=`. |
+| **Resiliencia: Caché + Pool de Conexiones** | `Aerocache.DataAccess/DependencyInjection.cs` y `Aerocache.Business/Services/FlightSearchService.cs` | Pool Npgsql (`MaxPoolSize=30`, `KeepAlive=30`, `EnableRetryOnFailure`) + `IMemoryCache` con invalidación atómica (`Interlocked.Increment`). |
+| **Resiliencia: Idempotencia y Antidoble Cobro** | `Aerocache.Business/Services/HoldService.cs`, `BookingService.cs` y `Aerocache.Maui/ViewModels/MainViewModel.cs` | Tabla `RegistrosIdempotencia` + clave única `buy-{holdId}` preservada en todos los reintentos de pago del celular. |
+| **Resiliencia: Cancelación en 2 Pasos** | `Aerocache.Business/Services/PostSaleService.cs` y `Aerocache.Maui/Services/AerocacheApiClient.cs` | `GET .../cancellation-quote` $\rightarrow$ `POST .../cancel` con `quoteId` real + reconsulta `GET` para confirmar `status == CANCELLED`. |
+| **Homologación Horaria Ecuador (`-05:00`)** | `Aerocache.Business/Helpers/EcuadorTimeHelper.cs` | Todas las fechas ISO-8601 (`search`, `hold`, `bookings`, `tickets`, `eventos`) con offset `-05:00`. |
+| **Seguridad Móvil (`SecureStorage`) y OAuth 2.0** | `Aerocache.Maui/Services/SecureSessionStore.cs` y `Aerocache.API/Controllers/OAuthController.cs` | Sesión móvil cifrada (Android Keystore / Windows DPAPI), cero llaves secretas en el APK y OAuth2 `client_credentials` B2B. |
+| **App Móvil Nativa Microsoft .NET MAUI (Reto 3)** | `Aerocache.Maui/` (`MainPage.xaml`, `MainViewModel.cs`, `AerocacheApiClient.cs`) en rama `maui-apk-reto3` | Diseño móvil `< 600 px` / `360 px`, barra inferior (`Inicio`, `Reservas`, `Estado`, `Cuenta`), mapa A320 flexible, pases por `passengerId` y `Código de soporte: X-Correlation-Id`. |
+| **Pruebas Automatizadas (57 Tests)** | `Aerocache.Tests/` (`Unit/`, `Integration/`, `E2E/`, `MauiReto3ContractTests.cs`) | Ejecutar con `dotnet run --project Aerocache.Tests/Aerocache.Tests.csproj` (57/57 passing). |
+| **Pipeline CI/CD APK Android y Keep-Alive** | `.github/workflows/build-maui-apk.yml` y `.github/workflows/supabase-keep-alive.yml` | Compilación y firma del APK en GitHub Actions + cron de mantenimiento activo de Supabase/Render. |
 
 ---
 
@@ -306,8 +328,21 @@ Aerocache/
 │   └── Seed/
 │       └── AerocacheDataSeeder.cs            # Semillado inicial de rutas UIO, GYE, CUE
 │
-└── Aerocache.Tests/                          # SUITE AUTOMATIZADA DE PRUEBAS (55 Tests)
-    ├── Unit/                                 # Pruebas unitarias de servicios, controladores y fixes de auditoría
+├── Aerocache.Maui/                           # CAPA MÓVIL RETO 3: App Nativa Microsoft .NET MAUI (XAML + MVVM)
+│   ├── MainPage.xaml                         # UI móvil 360px con barra inferior, mapa A320, checkout y pases QR
+│   ├── ViewModels/MainViewModel.cs           # MVVM: Idempotency-Key única, cancelación 2 pasos, pases por passengerId
+│   ├── Services/AerocacheApiClient.cs        # Cliente HTTP v2 con X-Correlation-Id y filtro privado de reservas
+│   ├── Services/SecureSessionStore.cs        # Sesión cifrada con SecureStorage.Default (sin texto plano)
+│   ├── Models/MauiModels.cs                  # Modelos v2 (cabins->rows->seats, seat/barcode, CancellationQuote)
+│   ├── Properties/launchSettings.json        # Perfiles de ejecución para Visual Studio 2022
+│   └── Platforms/                            # Configuración nativa Android (StatusBar/SafeArea) y Windows (WinUI 3)
+│
+├── .github/workflows/                        # PIPELINES CI/CD
+│   ├── build-maui-apk.yml                    # Compilación, firma y publicación del APK Android en apk-latest
+│   └── supabase-keep-alive.yml               # Mantenimiento activo automático de Supabase y Render
+│
+└── Aerocache.Tests/                          # SUITE AUTOMATIZADA DE PRUEBAS (57 Tests)
+    ├── Unit/                                 # Pruebas unitarias de servicios, controladores, fixes y MauiReto3ContractTests
     ├── Integration/                          # Pruebas de integración HTTP + Base de datos en memoria
     └── E2E/                                  # Flujos completos de pasajero y contención concurrente
 ```
@@ -360,9 +395,9 @@ Durante la integración con el ecosistema **Booking Prototipo**, se ejecutaron *
 
 ---
 
-### Auditoría 6: Pruebas Automatizadas de Contrato, Integración y End-to-End (55/55 Passing)
-* Se construyó el proyecto `Aerocache.Tests` con **55 pruebas automatizadas** divididas en:
-  * **38 Pruebas Unitarias (`BookingServiceUnitTests`, `BookingsControllerUnitTests`, `FeedbackFixesUnitTests`):** Validan asientos inválidos (`99Z`), idempotencia por `Idempotency-Key`, rehacer hold con `assignedSeats`, aislamiento multi-tenant por `X-User-Id`, offset `-05:00` y caché de `SeatMap`.
+### Auditoría 6: Pruebas Automatizadas de Contrato, Integración y End-to-End (57/57 Passing)
+* Se construyó el proyecto `Aerocache.Tests` con **57 pruebas automatizadas** divididas en:
+  * **40 Pruebas Unitarias (`BookingServiceUnitTests`, `BookingsControllerUnitTests`, `FeedbackFixesUnitTests`, `MauiReto3ContractTests`):** Validan asientos inválidos (`99Z`), idempotencia por `Idempotency-Key` (incluyendo reintento único anti-doble cobro en compras móviles), rehacer hold con `assignedSeats`, aislamiento multi-tenant por `X-User-Id`, offset `-05:00`, caché de `SeatMap`, selección explícita por `fareBrand`, emparejamiento de pases por `passengerId` y cancelación en 2 pasos (`quote` $\rightarrow$ `cancel`).
   * **14 Pruebas de Integración (`BookingsIntegrationTests`):** Validan el pipeline HTTP completo con base de datos SQLite In-Memory, rutas multi-prefijo (`/bookings`, `/vuelos/bookings`, `/api/v2/bookings`, `/api/v2/vuelos/bookings`) y respuestas RFC 7807 (`400`, `404`, `409`, `410`, `422`).
   * **3 Pruebas E2E (`BookingsE2ETests`):** Simulan el viaje completo del pasajero y la contención concurrente entre dos clientes intentando reservar el mismo asiento (`409 SEAT_TAKEN`).
 
@@ -370,6 +405,17 @@ Para ejecutar toda la suite de pruebas:
 ```powershell
 dotnet run --project Aerocache.Tests/Aerocache.Tests.csproj
 ```
+
+---
+
+### Auditoría 7: Migración del Frontend del Cliente Final a Microsoft .NET MAUI (Reto 3) y Verificación E2E en Producción
+* **Alcance:** Migración 100% frontend en rama dedicada `maui-apk-reto3` **sin alterar una sola línea del backend ni del contrato v2**.
+* **Hallazgos Corregidos en el Cliente Móvil:**
+  1. **Responsividad a `360 px`:** Se reemplazó la cabecera de escritorio y la grilla fija de `446 px` por barra de navegación inferior (`Inicio`, `Reservas`, `Estado`, `Cuenta`), layout de 1 columna (`< 600 px`), botones `>= 48 px` fijados abajo y grilla A320 con columnas flexibles (`*,*,*,28,*,*,*`).
+  2. **Protección de Dinero y Datos:** Se fijó una sola `Idempotency-Key` por compra (`buy-{holdId}`), se implementó cancelación en 2 pasos verificada contra servidor (`GET cancellation-quote` $\rightarrow$ `POST cancel` $\rightarrow$ `GET booking`), se prohibieron listados sin filtro en *Mis Reservas* y se cifró la sesión con `SecureStorage.Default`.
+  3. **Emparejamiento de Pases de Abordar y Trazabilidad:** Se corrigió la lectura a los campos reales del contrato v2 (`seat`, `barcode`, `boardingGroup`, `gate`) emparejados por `passengerId` y se agregó `Código de soporte: X-Correlation-Id` copiable en cada error.
+  4. **Incidencias de Compilación Windows/MAUI Resueltas:** Se habilitó `WindowsAppSDKSelfContained=true` (solucionando el cierre `0xc0000374`), se agregó la guarda `VCInstallPath32/64` para evitar `MSB4018` (`GetLatestMSVCVersion`) en Visual Studio 2022 sin C++ y se fijó `Microsoft.Maui.Controls` en `9.0.120`.
+* **Prueba Real de Extremo a Extremo en Render (con limpieza al final):** `Search (fareBrand=Plus)` $\rightarrow$ `SeatMap (cabins->rows->seats)` $\rightarrow$ `Hold (201)` $\rightarrow$ `Booking + Retry idempotente (201 y luego 200 con mismo PNR AC2253X, cero doble cobro)` $\rightarrow$ `Mis Reservas filtrado` $\rightarrow$ `Check-in + Boarding Pass` $\rightarrow$ `Cancelación 2 pasos (QTE-55D0882C -> status: CANCELLED)` **100% verificado**.
 
 ---
 

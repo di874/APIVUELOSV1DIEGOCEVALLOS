@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <!-- Windows local desktop by default on Windows; Android automatically on Linux CI or with -p:BuildAndroid=true -->
-    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(BuildAndroid)' != 'true'">net9.0-windows10.0.19041.0</TargetFrameworks>
-    <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('windows')) or '$(BuildAndroid)' == 'true'">net9.0-android</TargetFrameworks>
+    <TargetFramework Condition="$([MSBuild]::IsOSPlatform('windows')) and '$(BuildAndroid)' != 'true'">net9.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework Condition="!$([MSBuild]::IsOSPlatform('windows')) or '$(BuildAndroid)' == 'true'">net9.0-android</TargetFramework>
     <OutputType>Exe</OutputType>
     <RootNamespace>Aerocache.Maui</RootNamespace>
     <UseMaui>true</UseMaui>
@@ -21,7 +21,7 @@
     <ApplicationDisplayVersion>3.0.0</ApplicationDisplayVersion>
     <ApplicationVersion>3</ApplicationVersion>
 
-    <!-- Run unpackaged on Windows Desktop with self-contained Windows App SDK so it launches cleanly -->
+    <!-- Run unpackaged on Windows Desktop with self-contained Windows App SDK -->
     <WindowsPackageType Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">None</WindowsPackageType>
     <WindowsAppSDKSelfContained Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">true</WindowsAppSDKSelfContained>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
@@ -29,7 +29,13 @@
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
   </PropertyGroup>
 
-  <!-- Android APK output and optional fixed-keystore Release signing -->
+  <!-- Fix MSB4018 GetLatestMSVCVersion in Visual Studio 2022 when C++ VC\Tools\MSVC is not installed -->
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows' and !Exists('$(VsInstallRoot)\VC\Tools\MSVC')">
+    <VCInstallPath32>none</VCInstallPath32>
+    <VCInstallPath64>none</VCInstallPath64>
+  </PropertyGroup>
+
+  <!-- Android APK output for Release builds -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net9.0-android' and '$(Configuration)' == 'Release'">
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
@@ -44,7 +50,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="9.0.120" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.0" />
   </ItemGroup>
 

@@ -18,8 +18,8 @@ public partial class App : Application
             BarTextColor = Colors.White
         })
         {
-            Title = "AEROCACHE Airlines — Portal Cliente Final (.NET MAUI)",
-            Width = 1280,
+            Title = "AEROCACHE Airlines — App Móvil (.NET MAUI)",
+            Width = 430,
             Height = 860
         };
     }

@@ -1,0 +1,128 @@
+name: Build & Publish AEROCACHE .NET MAUI Android APK
+
+on:
+  push:
+    branches:
+      - maui-apk-reto3
+      - main
+    paths:
+      - "Aerocache.Maui/**"
+      - "Aerocache.Tests/**"
+      - ".github/workflows/build-maui-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Test, Build & Sign Android APK (.NET 9 MAUI)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (Android SDK & Keystore tools)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Run Reto 3 Automated Contract & Safety Tests
+        run: dotnet run --project Aerocache.Tests/Aerocache.Tests.csproj
+
+      - name: Install .NET MAUI Android Workload
+        run: dotnet workload install maui-android
+
+      - name: Prepare Android Signing Keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$GITHUB_WORKSPACE/aerocache-release.keystore"
+            echo "store_pass=${STORE_PASS}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=${KEY_ALIAS:-aerocache}" >> "$GITHUB_OUTPUT"
+            echo "key_pass=${KEY_PASS:-$STORE_PASS}" >> "$GITHUB_OUTPUT"
+            echo "mode=fixed-secret" >> "$GITHUB_OUTPUT"
+            echo "Usando keystore fijo desde GitHub Secrets."
+          else
+            keytool -genkey -v \
+              -keystore "$GITHUB_WORKSPACE/aerocache-release.keystore" \
+              -alias aerocache \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass AerocacheReto3! \
+              -keypass AerocacheReto3! \
+              -dname "CN=AEROCACHE EQ10, OU=Vuelos, O=EPN, L=Quito, ST=Pichincha, C=EC"
+            echo "store_pass=AerocacheReto3!" >> "$GITHUB_OUTPUT"
+            echo "key_alias=aerocache" >> "$GITHUB_OUTPUT"
+            echo "key_pass=AerocacheReto3!" >> "$GITHUB_OUTPUT"
+            echo "mode=ephemeral" >> "$GITHUB_OUTPUT"
+            echo "AVISO: Keystore temporal generado. Guarda ANDROID_KEYSTORE_BASE64 en GitHub Secrets para firma fija entre actualizaciones."
+          fi
+
+      - name: Publish Signed Android APK (.NET MAUI)
+        run: |
+          dotnet publish Aerocache.Maui/Aerocache.Maui.csproj \
+            -f net9.0-android \
+            -c Release \
+            -p:BuildAndroid=true \
+            -p:AndroidPackageFormat=apk \
+            -p:AndroidKeyStore=true \
+            -p:AndroidSigningKeyStore="$GITHUB_WORKSPACE/aerocache-release.keystore" \
+            -p:AndroidSigningKeyAlias="${{ steps.keystore.outputs.key_alias }}" \
+            -p:AndroidSigningKeyPass="${{ steps.keystore.outputs.key_pass }}" \
+            -p:AndroidSigningStorePass="${{ steps.keystore.outputs.store_pass }}"
+
+      - name: Collect APK artifact
+        run: |
+          mkdir -p dist
+          SIGNED_APK=$(find Aerocache.Maui/bin/Release/net9.0-android -name "*-Signed.apk" | head -n 1)
+          if [ -z "$SIGNED_APK" ]; then
+            SIGNED_APK=$(find Aerocache.Maui/bin/Release/net9.0-android -name "*.apk" | head -n 1)
+          fi
+          if [ -z "$SIGNED_APK" ]; then
+            echo "No se encontró ningún APK generado."
+            exit 1
+          fi
+          cp "$SIGNED_APK" dist/aerocache-maui-android.apk
+          ls -lh dist/aerocache-maui-android.apk
+
+      - name: Upload APK as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aerocache-maui-android-apk
+          path: dist/aerocache-maui-android.apk
+          retention-days: 30
+
+      - name: Publish APK to Fixed Download Release (apk-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="apk-latest"
+          NOTES="APK oficial de AEROCACHE Vuelos (EQ10) migrado a Microsoft .NET MAUI (Reto 3).
+
+          - Enlace fijo de descarga: https://github.com/${{ github.repository }}/releases/download/apk-latest/aerocache-maui-android.apk
+          - Commit: ${{ github.sha }}
+          - Rama: ${{ github.ref_name }}
+          - Modo de firma: ${{ steps.keystore.outputs.mode }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/aerocache-maui-android.apk --clobber
+            gh release edit "$TAG" --title "AEROCACHE .NET MAUI — Último APK Android" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/aerocache-maui-android.apk \
+              --title "AEROCACHE .NET MAUI — Último APK Android" \
+              --notes "$NOTES"
+          fi

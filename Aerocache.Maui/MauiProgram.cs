@@ -12,7 +12,8 @@ public static class MauiProgram
         builder
             .UseMauiApp<App>();
 
-        builder.Services.AddSingleton<AerocacheApiClient>();
+        builder.Services.AddSingleton<ISessionStore, SecureSessionStore>();
+        builder.Services.AddSingleton<IAerocacheApiClient, AerocacheApiClient>();
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddSingleton<MainPage>();
 

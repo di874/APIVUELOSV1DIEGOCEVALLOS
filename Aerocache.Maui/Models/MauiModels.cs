@@ -4,12 +4,28 @@ using System.Text.Json.Serialization;
 
 namespace Aerocache.Maui.Models;
 
+public class ApiOperationException : Exception
+{
+    public string CorrelationId { get; }
+    public int StatusCode { get; }
+    public string? ErrorCode { get; }
+
+    public ApiOperationException(string message, string correlationId, int statusCode = 0, string? errorCode = null)
+        : base(message)
+    {
+        CorrelationId = correlationId;
+        StatusCode = statusCode;
+        ErrorCode = errorCode;
+    }
+}
+
 public class AirportOption
 {
     public string Code { get; set; } = "";
     public string City { get; set; } = "";
     public string AirportName { get; set; } = "";
-    public string DisplayName => $"{City} ({Code}) — {AirportName}";
+    public string DisplayName => $"{City} ({Code})";
+    public string FullLabel => $"{City} ({Code}) — {AirportName}";
 }
 
 // =========================================================
@@ -196,7 +212,66 @@ public class FareCardOption
 }
 
 // =========================================================
-// SeatMap Models (Airbus A320 Rows 1-24, Cols A-F)
+// Multi-Passenger Checkout Item
+// =========================================================
+public class PassengerCheckoutItem : INotifyPropertyChanged
+{
+    private string _firstName = "";
+    private string _lastName = "";
+    private string _documentType = "NATIONAL_ID";
+    private string _documentNumber = "";
+    private string _nationality = "EC";
+    private string _seatNumber = "";
+
+    public int Index { get; set; }
+    public string PassengerId => $"PAX-{Index}";
+    public string HeaderLabel => $"Pasajero {Index} (Adulto)";
+
+    public string FirstName
+    {
+        get => _firstName;
+        set { _firstName = value; OnPropertyChanged(); }
+    }
+
+    public string LastName
+    {
+        get => _lastName;
+        set { _lastName = value; OnPropertyChanged(); }
+    }
+
+    public string DocumentType
+    {
+        get => _documentType;
+        set { _documentType = value; OnPropertyChanged(); }
+    }
+
+    public string DocumentNumber
+    {
+        get => _documentNumber;
+        set { _documentNumber = value; OnPropertyChanged(); }
+    }
+
+    public string Nationality
+    {
+        get => _nationality;
+        set { _nationality = value; OnPropertyChanged(); }
+    }
+
+    public string SeatNumber
+    {
+        get => _seatNumber;
+        set { _seatNumber = value; OnPropertyChanged(); OnPropertyChanged(nameof(SeatLabel)); }
+    }
+
+    public string SeatLabel => string.IsNullOrWhiteSpace(SeatNumber) ? "Sin asignar" : $"Asiento {SeatNumber}";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+// =========================================================
+// SeatMap Models (Contract v2: cabins -> rows -> seats)
 // =========================================================
 public class SeatMapResponseDto
 {
@@ -282,11 +357,11 @@ public class SeatCellVisual : INotifyPropertyChanged
     {
         get
         {
-            if (IsSelected) return Color.FromArgb("#E8114B"); // LATAM Coral Selected
+            if (IsSelected) return Color.FromArgb("#E8114B");
             if (!IsAvailable || Status == "BOOKED" || Status == "CHECKED_IN" || Status == "TICKETED")
-                return Color.FromArgb("#CBD5E1"); // Occupied grey
+                return Color.FromArgb("#CBD5E1");
             if (Status == "HELD")
-                return Color.FromArgb("#FDE68A"); // Held amber
+                return Color.FromArgb("#FDE68A");
             return IsPremium ? Color.FromArgb("#EDE9FE") : Color.FromArgb("#E0F2FE");
         }
     }
@@ -317,7 +392,7 @@ public class SeatCellVisual : INotifyPropertyChanged
 }
 
 // =========================================================
-// Hold, Booking, Boarding Pass & Flight Status Models
+// Hold, Booking, Cancellation Quote, Boarding Pass & Flight Status
 // =========================================================
 public class HoldResponseDto
 {
@@ -378,7 +453,7 @@ public class BookingSummaryDto
     [JsonPropertyName("grandTotal")]
     public MoneyDto? GrandTotal { get; set; }
 
-    public string RouteSummary => $"{Origin ?? "UIO"} ➔ {Destination ?? "GYE"}  •  Vuelo {FlightNumber ?? "AC1401"}";
+    public string RouteSummary => $"{Origin ?? "UIO"} ➔ {Destination ?? "GYE"}  •  {FlightNumber ?? "AC1401"}";
     public string TotalSummary => $"${GrandTotal?.Total ?? "56.35"} {GrandTotal?.Currency ?? "USD"}";
     public Color StatusColor => Status switch
     {
@@ -414,6 +489,9 @@ public class BookingDetailDto
 
     [JsonPropertyName("tickets")]
     public List<BookingTicketDto> Tickets { get; set; } = new();
+
+    public bool IsCancelled => string.Equals(Status, "CANCELLED", StringComparison.OrdinalIgnoreCase);
+    public bool CanManage => !IsCancelled;
 }
 
 public class BookingPassengerDto
@@ -454,6 +532,9 @@ public class BookingTicketDto
     [JsonPropertyName("ticketId")]
     public string TicketId { get; set; } = "";
 
+    [JsonPropertyName("passengerId")]
+    public string PassengerId { get; set; } = "";
+
     [JsonPropertyName("eTicketNumber")]
     public string ETicketNumber { get; set; } = "";
 
@@ -462,6 +543,42 @@ public class BookingTicketDto
 
     [JsonPropertyName("issuedAt")]
     public string IssuedAt { get; set; } = "";
+}
+
+public class CancellationQuoteDto
+{
+    [JsonPropertyName("quoteId")]
+    public string QuoteId { get; set; } = "";
+
+    [JsonPropertyName("isRefundable")]
+    public bool IsRefundable { get; set; }
+
+    [JsonPropertyName("refundAmount")]
+    public string RefundAmount { get; set; } = "0.00";
+
+    [JsonPropertyName("penaltyAmount")]
+    public string PenaltyAmount { get; set; } = "0.00";
+
+    [JsonPropertyName("currency")]
+    public string Currency { get; set; } = "USD";
+
+    [JsonPropertyName("expiresAt")]
+    public string ExpiresAt { get; set; } = "";
+}
+
+public class CancelBookingResponseDto
+{
+    [JsonPropertyName("bookingId")]
+    public string BookingId { get; set; } = "";
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "";
+
+    [JsonPropertyName("refundAmount")]
+    public string? RefundAmount { get; set; }
+
+    [JsonPropertyName("currency")]
+    public string? Currency { get; set; }
 }
 
 public class BoardingPassListResponseDto
@@ -473,13 +590,20 @@ public class BoardingPassListResponseDto
     public List<BoardingPassItemDto> BoardingPasses { get; set; } = new();
 }
 
+/// <summary>
+/// Soporta contrato v2 exacto: seat, barcode, boardingGroup, gate, passengerId
+/// además de alias legacy (seatNumber, barcodePayload) para máxima compatibilidad.
+/// </summary>
 public class BoardingPassItemDto
 {
     [JsonPropertyName("boardingPassId")]
-    public string BoardingPassId { get; set; } = "";
+    public string? BoardingPassId { get; set; }
 
     [JsonPropertyName("passengerId")]
     public string PassengerId { get; set; } = "";
+
+    [JsonPropertyName("segmentId")]
+    public string SegmentId { get; set; } = "";
 
     [JsonPropertyName("passengerName")]
     public string? PassengerName { get; set; }
@@ -487,20 +611,51 @@ public class BoardingPassItemDto
     [JsonPropertyName("flightNumber")]
     public string? FlightNumber { get; set; }
 
+    [JsonPropertyName("seat")]
+    public string? Seat { get; set; }
+
     [JsonPropertyName("seatNumber")]
-    public string SeatNumber { get; set; } = "";
+    public string? SeatNumberAlias { get; set; }
 
     [JsonPropertyName("gate")]
-    public string Gate { get; set; } = "A4";
+    public string? Gate { get; set; }
 
     [JsonPropertyName("boardingGroup")]
-    public string BoardingGroup { get; set; } = "GRUPO 1";
+    public string? BoardingGroup { get; set; }
 
-    [JsonPropertyName("boardingTime")]
-    public string BoardingTime { get; set; } = "";
+    [JsonPropertyName("boardingPosition")]
+    public string? BoardingPosition { get; set; }
+
+    [JsonPropertyName("barcode")]
+    public string? Barcode { get; set; }
 
     [JsonPropertyName("barcodePayload")]
-    public string BarcodePayload { get; set; } = "";
+    public string? BarcodePayloadAlias { get; set; }
+
+    [JsonPropertyName("barcodeType")]
+    public string? BarcodeType { get; set; }
+
+    public string EffectiveSeat => !string.IsNullOrWhiteSpace(Seat) ? Seat : (SeatNumberAlias ?? "12A");
+    public string EffectiveBarcode => !string.IsNullOrWhiteSpace(Barcode) ? Barcode : (BarcodePayloadAlias ?? "AEROCACHE-QR");
+    public string EffectiveGate => !string.IsNullOrWhiteSpace(Gate) ? Gate : "A4";
+    public string EffectiveGroup => !string.IsNullOrWhiteSpace(BoardingGroup) ? BoardingGroup : "Grupo 1";
+}
+
+/// <summary>
+/// Tarjeta visual de Pase de Abordar emparejada por passengerId con su pasajero y vuelo.
+/// </summary>
+public class PassengerBoardingPassCard
+{
+    public string PassengerId { get; set; } = "";
+    public string PassengerName { get; set; } = "";
+    public string DocumentNumber { get; set; } = "";
+    public string Pnr { get; set; } = "";
+    public string FlightNumber { get; set; } = "";
+    public string RouteLabel { get; set; } = "";
+    public string Seat { get; set; } = "";
+    public string Gate { get; set; } = "A4";
+    public string BoardingGroup { get; set; } = "Grupo 1";
+    public string Barcode { get; set; } = "";
 }
 
 public class FlightStatusDto
@@ -525,10 +680,16 @@ public class FlightStatusDto
 
     [JsonPropertyName("updatedAt")]
     public string? UpdatedAt { get; set; }
+
+    public string EffectiveGate => string.IsNullOrWhiteSpace(Gate) ? "A4" : Gate;
+    public string EffectiveTerminal => string.IsNullOrWhiteSpace(Terminal) ? "T1" : Terminal;
 }
 
 public class AuthUserResponseDto
 {
+    [JsonPropertyName("success")]
+    public bool Success { get; set; }
+
     [JsonPropertyName("token")]
     public string? Token { get; set; }
 
@@ -558,4 +719,6 @@ public class UserProfileDto
 
     [JsonPropertyName("telefono")]
     public string? Telefono { get; set; }
+
+    public string FullName => $"{Nombre} {Apellido}".Trim();
 }

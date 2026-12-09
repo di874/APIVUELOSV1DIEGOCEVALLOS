@@ -14,6 +14,15 @@ public partial class MainPage : ContentPage
         BindingContext = _viewModel;
     }
 
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width > 0)
+        {
+            _viewModel.WindowWidth = width;
+        }
+    }
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();

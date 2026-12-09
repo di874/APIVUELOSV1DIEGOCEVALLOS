@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using Aerocache.Maui.Models;
@@ -9,13 +10,16 @@ namespace Aerocache.Maui.ViewModels;
 
 public class MainViewModel : INotifyPropertyChanged
 {
-    private readonly AerocacheApiClient _api;
+    private readonly IAerocacheApiClient _api;
+    private readonly ISessionStore _sessionStore;
 
-    // Navigation Tabs: "search" | "bookings" | "status"
+    // Navigation Tabs: "search" | "bookings" | "status" | "account"
     private string _activeTab = "search";
+    private double _windowWidth = 412; // Default mobile width until SizeChanged fires
     private bool _isBusy;
     private string _statusMessage = "Conectado a AEROCACHE Cloud (Render)";
     private string _errorMessage = "";
+    private string _errorSupportCode = "";
     private bool _isRenderBackend = true;
 
     // Search form state
@@ -38,57 +42,65 @@ public class MainViewModel : INotifyPropertyChanged
     private bool _isCheckoutVisible;
     private bool _isConfirmationVisible;
     private FareCardOption? _selectedFare;
-    private string _selectedSeatNumber = "12A";
-    private SeatCellVisual? _currentSelectedCell;
+    private readonly List<SeatCellVisual> _selectedSeatCells = new();
     private string _activeCorrelationId = "";
+    private string _purchaseIdempotencyKey = "";
     private HoldResponseDto? _activeHold;
+    private string _contactEmail = "diego.cevallos@gmail.com";
+    private string _contactPhone = "+593991234567";
+    private string _paymentReference = "";
 
     public ObservableCollection<SeatRowVisual> SeatRows { get; } = new();
-
-    // Checkout Passenger & Payment Form
-    private string _paxFirstName = "Diego";
-    private string _paxLastName = "Cevallos";
-    private string _paxDocType = "NATIONAL_ID";
-    private string _paxDocNumber = "1751030295";
-    private string _paxNationality = "EC";
-    private string _paxEmail = "diego.cevallos@gmail.com";
-    private string _paxPhone = "+593991234567";
-    private string _paymentReference = "";
+    public ObservableCollection<PassengerCheckoutItem> CheckoutPassengers { get; } = new();
 
     private BookingDetailDto? _confirmedBooking;
 
-    // Tab 2: Mis Viajes / Postventa
+    // Tab 2: Mis Reservas / Postventa (always filtered by user or PNR+Apellido)
     private string _filterPnr = "";
-    private string _filterEmail = "";
     private string _filterLastName = "";
     private BookingDetailDto? _selectedBookingDetail;
-    private BoardingPassItemDto? _activeBoardingPass;
     private bool _isBoardingPassVisible;
     private string _newSeatForChange = "14C";
 
+    // 2-Step Cancellation Quote Modal
+    private bool _isCancelQuoteVisible;
+    private CancellationQuoteDto? _activeCancelQuote;
+    private string _cancelIdempotencyKey = "";
+    private string _cancelReason = "Cambio de planes del pasajero";
+
     public ObservableCollection<BookingSummaryDto> MyBookings { get; } = new();
+    public ObservableCollection<PassengerBoardingPassCard> BoardingPassCards { get; } = new();
 
     // Tab 3: Flight Status
     private string _statusFlightNumber = "AC1401";
     private DateTime _statusFlightDate = DateTime.Today.AddDays(1);
     private FlightStatusDto? _flightStatusResult;
 
-    // Client Authentication State
-    private bool _isAuthModalVisible;
+    // Tab 4: Cuenta (Login + Register + Session Cifrada)
+    private bool _isRegisterMode;
     private string _loginEmail = "diego.cevallos@gmail.com";
     private string _loginPassword = "cliente123";
+    private string _regNombre = "";
+    private string _regApellido = "";
+    private string _regDocumento = "";
+    private string _regTelefono = "+593991234567";
     private UserProfileDto? _currentUser;
 
-    public MainViewModel(AerocacheApiClient api)
+    public MainViewModel(IAerocacheApiClient api, ISessionStore sessionStore)
     {
         _api = api;
+        _sessionStore = sessionStore;
         _selectedOrigin = Airports[0];      // UIO
         _selectedDestination = Airports[1]; // GYE
         _paymentReference = "PAY-PICHINCHA-" + Random.Shared.Next(100000, 999999);
 
-        // Commands
+        // Navigation & Utility Commands
         SwitchTabCommand = new Command<string>(tab => ActiveTab = tab);
         ToggleBackendCommand = new Command(async () => await ToggleBackendAsync());
+        DismissErrorCommand = new Command(ClearError);
+        CopySupportCodeCommand = new Command(async () => await CopySupportCodeAsync());
+
+        // Search & Purchase Commands
         SwapAirportsCommand = new Command(SwapAirports);
         ChangeAdultsCommand = new Command<string>(delta =>
         {
@@ -118,21 +130,22 @@ public class MainViewModel : INotifyPropertyChanged
             }
         });
 
-        // Mis Viajes Commands
+        // Mis Reservas & Post-Sale Commands
         SearchBookingsCommand = new Command(async () => await LoadBookingsAsync());
-        ClearBookingsFilterCommand = new Command(async () =>
-        {
-            FilterPnr = "";
-            FilterEmail = "";
-            FilterLastName = "";
-            await LoadBookingsAsync();
-        });
         InspectBookingCommand = new Command<BookingSummaryDto>(async item => await LoadBookingDetailAsync(item.BookingId));
+        CloseBookingDetailCommand = new Command(() => SelectedBookingDetail = null);
         CheckInBookingCommand = new Command<string>(async bId => await ExecuteCheckInAsync(bId));
         ViewBoardingPassCommand = new Command<string>(async bId => await ShowBoardingPassAsync(bId));
         CloseBoardingPassCommand = new Command(() => IsBoardingPassVisible = false);
         ChangeSeatPostSaleCommand = new Command(async () => await ExecutePostSaleSeatChangeAsync());
-        CancelBookingCommand = new Command<string>(async bId => await ExecuteCancelBookingAsync(bId));
+        RequestCancellationQuoteCommand = new Command<string>(async bId => await RequestCancellationQuoteAsync(bId));
+        ConfirmCancellationWithQuoteCommand = new Command(async () => await ConfirmCancellationWithQuoteAsync());
+        CloseCancelQuoteCommand = new Command(() =>
+        {
+            IsCancelQuoteVisible = false;
+            ActiveCancelQuote = null;
+            _cancelIdempotencyKey = "";
+        });
 
         // Flight Status Commands
         QueryFlightStatusCommand = new Command(async () => await ExecuteFlightStatusQueryAsync());
@@ -142,20 +155,36 @@ public class MainViewModel : INotifyPropertyChanged
             await ExecuteFlightStatusQueryAsync();
         });
 
-        // Auth Commands
-        OpenAuthModalCommand = new Command(() => IsAuthModalVisible = true);
-        CloseAuthModalCommand = new Command(() => IsAuthModalVisible = false);
+        // Account Commands
+        ToggleAuthModeCommand = new Command(() => IsRegisterMode = !IsRegisterMode);
         LoginCommand = new Command(async () => await ExecuteLoginAsync());
-        LogoutCommand = new Command(() =>
-        {
-            CurrentUser = null;
-            StatusMessage = "Sesión cerrada.";
-        });
+        RegisterCommand = new Command(async () => await ExecuteRegisterAsync());
+        LogoutCommand = new Command(async () => await ExecuteLogoutAsync());
     }
 
     // =========================================================
-    // Properties
+    // Responsive & Navigation Properties (Breakpoint: 600 px)
     // =========================================================
+    public double WindowWidth
+    {
+        get => _windowWidth;
+        set
+        {
+            if (Math.Abs(_windowWidth - value) > 1)
+            {
+                _windowWidth = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsCompactPhone));
+                OnPropertyChanged(nameof(IsWideScreen));
+                OnPropertyChanged(nameof(ResponsiveMaxWidth));
+            }
+        }
+    }
+
+    public bool IsCompactPhone => WindowWidth < 600;
+    public bool IsWideScreen => WindowWidth >= 600;
+    public double ResponsiveMaxWidth => IsCompactPhone ? 599 : 860;
+
     public string ActiveTab
     {
         get => _activeTab;
@@ -164,15 +193,18 @@ public class MainViewModel : INotifyPropertyChanged
             if (_activeTab != value)
             {
                 _activeTab = value;
+                ClearError();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(IsSearchTab));
                 OnPropertyChanged(nameof(IsBookingsTab));
                 OnPropertyChanged(nameof(IsStatusTab));
-                OnPropertyChanged(nameof(SearchTabBg));
-                OnPropertyChanged(nameof(BookingsTabBg));
-                OnPropertyChanged(nameof(StatusTabBg));
+                OnPropertyChanged(nameof(IsAccountTab));
+                OnPropertyChanged(nameof(SearchTabColor));
+                OnPropertyChanged(nameof(BookingsTabColor));
+                OnPropertyChanged(nameof(StatusTabColor));
+                OnPropertyChanged(nameof(AccountTabColor));
 
-                if (_activeTab == "bookings" && MyBookings.Count == 0)
+                if (_activeTab == "bookings" && IsLoggedIn && MyBookings.Count == 0)
                     _ = LoadBookingsAsync();
                 else if (_activeTab == "status" && FlightStatusResult == null)
                     _ = ExecuteFlightStatusQueryAsync();
@@ -183,10 +215,12 @@ public class MainViewModel : INotifyPropertyChanged
     public bool IsSearchTab => ActiveTab == "search";
     public bool IsBookingsTab => ActiveTab == "bookings";
     public bool IsStatusTab => ActiveTab == "status";
+    public bool IsAccountTab => ActiveTab == "account";
 
-    public Color SearchTabBg => IsSearchTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#162A54");
-    public Color BookingsTabBg => IsBookingsTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#162A54");
-    public Color StatusTabBg => IsStatusTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#162A54");
+    public Color SearchTabColor => IsSearchTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#94A3B8");
+    public Color BookingsTabColor => IsBookingsTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#94A3B8");
+    public Color StatusTabColor => IsStatusTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#94A3B8");
+    public Color AccountTabColor => IsAccountTab ? Color.FromArgb("#E8114B") : Color.FromArgb("#94A3B8");
 
     public bool IsBusy
     {
@@ -211,12 +245,31 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    public string ErrorSupportCode
+    {
+        get => _errorSupportCode;
+        set
+        {
+            _errorSupportCode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasSupportCode));
+            OnPropertyChanged(nameof(SupportCodeLabel));
+        }
+    }
+
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool HasSupportCode => !string.IsNullOrWhiteSpace(ErrorSupportCode);
+    public string SupportCodeLabel => $"Código de soporte: {ErrorSupportCode}";
 
     public string BackendBadgeText => _isRenderBackend
-        ? "🌐 API: Render Cloud (Producción)"
-        : "💻 API: Localhost (:5200)";
+        ? "🌐 Producción: Render Cloud (EQ10)"
+        : "💻 Localhost (http://localhost:5200)";
 
+    public string CurrentPurchaseIdempotencyKey => _purchaseIdempotencyKey;
+
+    // =========================================================
+    // Search & SeatMap Properties
+    // =========================================================
     public AirportOption SelectedOrigin
     {
         get => _selectedOrigin;
@@ -238,8 +291,18 @@ public class MainViewModel : INotifyPropertyChanged
     public int AdultsCount
     {
         get => _adultsCount;
-        set { _adultsCount = value; OnPropertyChanged(); }
+        set
+        {
+            if (_adultsCount != value)
+            {
+                _adultsCount = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(PassengersSummaryText));
+            }
+        }
     }
+
+    public string PassengersSummaryText => AdultsCount == 1 ? "1 Adulto" : $"{AdultsCount} Adultos";
 
     public bool IsSeatMapVisible
     {
@@ -265,11 +328,14 @@ public class MainViewModel : INotifyPropertyChanged
         set { _selectedFare = value; OnPropertyChanged(); }
     }
 
-    public string SelectedSeatNumber
-    {
-        get => _selectedSeatNumber;
-        set { _selectedSeatNumber = value; OnPropertyChanged(); }
-    }
+    public IReadOnlyList<string> SelectedSeatNumbers => _selectedSeatCells.Select(c => c.SeatNumber).ToList();
+
+    public string SelectedSeatsDisplayText => _selectedSeatCells.Count == 0
+        ? "Ninguno"
+        : string.Join(", ", _selectedSeatCells.Select(c => c.SeatNumber));
+
+    public string SeatSelectionProgressText =>
+        $"Asientos elegidos ({_selectedSeatCells.Count}/{AdultsCount}): {SelectedSeatsDisplayText}";
 
     public HoldResponseDto? ActiveHold
     {
@@ -277,46 +343,16 @@ public class MainViewModel : INotifyPropertyChanged
         set { _activeHold = value; OnPropertyChanged(); }
     }
 
-    public string PaxFirstName
+    public string ContactEmail
     {
-        get => _paxFirstName;
-        set { _paxFirstName = value; OnPropertyChanged(); }
+        get => _contactEmail;
+        set { _contactEmail = value; OnPropertyChanged(); }
     }
 
-    public string PaxLastName
+    public string ContactPhone
     {
-        get => _paxLastName;
-        set { _paxLastName = value; OnPropertyChanged(); }
-    }
-
-    public string PaxDocType
-    {
-        get => _paxDocType;
-        set { _paxDocType = value; OnPropertyChanged(); }
-    }
-
-    public string PaxDocNumber
-    {
-        get => _paxDocNumber;
-        set { _paxDocNumber = value; OnPropertyChanged(); }
-    }
-
-    public string PaxNationality
-    {
-        get => _paxNationality;
-        set { _paxNationality = value; OnPropertyChanged(); }
-    }
-
-    public string PaxEmail
-    {
-        get => _paxEmail;
-        set { _paxEmail = value; OnPropertyChanged(); }
-    }
-
-    public string PaxPhone
-    {
-        get => _paxPhone;
-        set { _paxPhone = value; OnPropertyChanged(); }
+        get => _contactPhone;
+        set { _contactPhone = value; OnPropertyChanged(); }
     }
 
     public string PaymentReference
@@ -333,21 +369,22 @@ public class MainViewModel : INotifyPropertyChanged
             _confirmedBooking = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ConfirmedETicket));
+            OnPropertyChanged(nameof(ConfirmedSeatsSummary));
         }
     }
 
-    public string ConfirmedETicket => ConfirmedBooking?.Tickets.FirstOrDefault()?.ETicketNumber ?? "045-892341209";
+    public string ConfirmedETicket => ConfirmedBooking?.Tickets.FirstOrDefault()?.ETicketNumber ?? "045-ISSUED";
+    public string ConfirmedSeatsSummary => ConfirmedBooking != null
+        ? string.Join(", ", ConfirmedBooking.Passengers.Select(p => p.CurrentSeat))
+        : SelectedSeatsDisplayText;
 
+    // =========================================================
+    // Mis Reservas & 2-Step Cancellation Properties
+    // =========================================================
     public string FilterPnr
     {
         get => _filterPnr;
         set { _filterPnr = value; OnPropertyChanged(); }
-    }
-
-    public string FilterEmail
-    {
-        get => _filterEmail;
-        set { _filterEmail = value; OnPropertyChanged(); }
     }
 
     public string FilterLastName
@@ -366,18 +403,16 @@ public class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(HasSelectedBookingDetail));
             OnPropertyChanged(nameof(SelectedBookingPassenger));
             OnPropertyChanged(nameof(SelectedBookingTicket));
+            OnPropertyChanged(nameof(SelectedBookingAllSeats));
         }
     }
 
     public bool HasSelectedBookingDetail => SelectedBookingDetail != null;
     public BookingPassengerDto? SelectedBookingPassenger => SelectedBookingDetail?.Passengers.FirstOrDefault();
     public string SelectedBookingTicket => SelectedBookingDetail?.Tickets.FirstOrDefault()?.ETicketNumber ?? "045-ISSUED";
-
-    public BoardingPassItemDto? ActiveBoardingPass
-    {
-        get => _activeBoardingPass;
-        set { _activeBoardingPass = value; OnPropertyChanged(); }
-    }
+    public string SelectedBookingAllSeats => SelectedBookingDetail == null
+        ? ""
+        : string.Join(", ", SelectedBookingDetail.Passengers.Select(p => $"{p.FirstName}: {p.CurrentSeat}"));
 
     public bool IsBoardingPassVisible
     {
@@ -391,6 +426,27 @@ public class MainViewModel : INotifyPropertyChanged
         set { _newSeatForChange = value; OnPropertyChanged(); }
     }
 
+    public bool IsCancelQuoteVisible
+    {
+        get => _isCancelQuoteVisible;
+        set { _isCancelQuoteVisible = value; OnPropertyChanged(); }
+    }
+
+    public CancellationQuoteDto? ActiveCancelQuote
+    {
+        get => _activeCancelQuote;
+        set { _activeCancelQuote = value; OnPropertyChanged(); }
+    }
+
+    public string CancelReason
+    {
+        get => _cancelReason;
+        set { _cancelReason = value; OnPropertyChanged(); }
+    }
+
+    // =========================================================
+    // Flight Status & Account Properties
+    // =========================================================
     public string StatusFlightNumber
     {
         get => _statusFlightNumber;
@@ -416,11 +472,22 @@ public class MainViewModel : INotifyPropertyChanged
 
     public bool HasFlightStatusResult => FlightStatusResult != null;
 
-    public bool IsAuthModalVisible
+    public bool IsRegisterMode
     {
-        get => _isAuthModalVisible;
-        set { _isAuthModalVisible = value; OnPropertyChanged(); }
+        get => _isRegisterMode;
+        set
+        {
+            _isRegisterMode = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IsLoginMode));
+            OnPropertyChanged(nameof(AuthModeToggleText));
+        }
     }
+
+    public bool IsLoginMode => !IsRegisterMode;
+    public string AuthModeToggleText => IsRegisterMode
+        ? "¿Ya tienes cuenta? Inicia sesión aquí"
+        : "¿Nuevo en AEROCACHE? Crear cuenta gratis";
 
     public string LoginEmail
     {
@@ -434,6 +501,30 @@ public class MainViewModel : INotifyPropertyChanged
         set { _loginPassword = value; OnPropertyChanged(); }
     }
 
+    public string RegNombre
+    {
+        get => _regNombre;
+        set { _regNombre = value; OnPropertyChanged(); }
+    }
+
+    public string RegApellido
+    {
+        get => _regApellido;
+        set { _regApellido = value; OnPropertyChanged(); }
+    }
+
+    public string RegDocumento
+    {
+        get => _regDocumento;
+        set { _regDocumento = value; OnPropertyChanged(); }
+    }
+
+    public string RegTelefono
+    {
+        get => _regTelefono;
+        set { _regTelefono = value; OnPropertyChanged(); }
+    }
+
     public UserProfileDto? CurrentUser
     {
         get => _currentUser;
@@ -443,21 +534,23 @@ public class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsLoggedIn));
             OnPropertyChanged(nameof(IsLoggedOut));
-            OnPropertyChanged(nameof(UserDisplayText));
+            OnPropertyChanged(nameof(BookingsPrivacyBannerText));
         }
     }
 
     public bool IsLoggedIn => CurrentUser != null;
     public bool IsLoggedOut => CurrentUser == null;
-    public string UserDisplayText => CurrentUser != null
-        ? $"👤 {CurrentUser.Nombre} {CurrentUser.Apellido} ({CurrentUser.Email})"
-        : "🔑 Iniciar Sesión";
+    public string BookingsPrivacyBannerText => IsLoggedIn
+        ? $"🔒 Mostrando únicamente reservas de {CurrentUser!.Email}"
+        : "🔒 Por privacidad, inicia sesión en Cuenta o busca con tu PNR + Apellido.";
 
     // =========================================================
     // Commands
     // =========================================================
     public ICommand SwitchTabCommand { get; }
     public ICommand ToggleBackendCommand { get; }
+    public ICommand DismissErrorCommand { get; }
+    public ICommand CopySupportCodeCommand { get; }
     public ICommand SwapAirportsCommand { get; }
     public ICommand ChangeAdultsCommand { get; }
     public ICommand SearchFlightsCommand { get; }
@@ -470,27 +563,73 @@ public class MainViewModel : INotifyPropertyChanged
     public ICommand CloseConfirmationCommand { get; }
     public ICommand CheckInFromConfirmationCommand { get; }
     public ICommand SearchBookingsCommand { get; }
-    public ICommand ClearBookingsFilterCommand { get; }
     public ICommand InspectBookingCommand { get; }
+    public ICommand CloseBookingDetailCommand { get; }
     public ICommand CheckInBookingCommand { get; }
     public ICommand ViewBoardingPassCommand { get; }
     public ICommand CloseBoardingPassCommand { get; }
     public ICommand ChangeSeatPostSaleCommand { get; }
-    public ICommand CancelBookingCommand { get; }
+    public ICommand RequestCancellationQuoteCommand { get; }
+    public ICommand ConfirmCancellationWithQuoteCommand { get; }
+    public ICommand CloseCancelQuoteCommand { get; }
     public ICommand QueryFlightStatusCommand { get; }
     public ICommand QuickFlightStatusCommand { get; }
-    public ICommand OpenAuthModalCommand { get; }
-    public ICommand CloseAuthModalCommand { get; }
+    public ICommand ToggleAuthModeCommand { get; }
     public ICommand LoginCommand { get; }
+    public ICommand RegisterCommand { get; }
     public ICommand LogoutCommand { get; }
 
     // =========================================================
-    // Logic & Flows
+    // Initialization & Session Restore (Encrypted SecureStorage)
     // =========================================================
     public async Task InitializeAsync()
     {
+        var (savedUser, _) = await _sessionStore.LoadSessionAsync();
+        if (savedUser != null)
+        {
+            ApplyUserProfile(savedUser);
+        }
+
         _ = _api.PingHealthAsync();
         await SearchFlightsAsync();
+    }
+
+    private void ApplyUserProfile(UserProfileDto user)
+    {
+        CurrentUser = user;
+        ContactEmail = user.Email;
+        if (!string.IsNullOrWhiteSpace(user.Telefono)) ContactPhone = user.Telefono;
+    }
+
+    private void ClearError()
+    {
+        ErrorMessage = "";
+        ErrorSupportCode = "";
+    }
+
+    private void SetError(Exception ex, string fallbackCorrelationId)
+    {
+        if (ex is ApiOperationException apiEx)
+        {
+            ErrorMessage = apiEx.Message;
+            ErrorSupportCode = apiEx.CorrelationId;
+        }
+        else
+        {
+            ErrorMessage = ex.Message;
+            ErrorSupportCode = fallbackCorrelationId;
+        }
+    }
+
+    private async Task CopySupportCodeAsync()
+    {
+        if (!HasSupportCode) return;
+        try
+        {
+            await Clipboard.Default.SetTextAsync(ErrorSupportCode);
+            StatusMessage = $"📋 Código de soporte {ErrorSupportCode} copiado.";
+        }
+        catch { }
     }
 
     private async Task ToggleBackendAsync()
@@ -499,11 +638,11 @@ public class MainViewModel : INotifyPropertyChanged
         _api.BaseUrl = _isRenderBackend ? AerocacheApiClient.RenderProductionUrl : AerocacheApiClient.LocalhostUrl;
         OnPropertyChanged(nameof(BackendBadgeText));
 
-        StatusMessage = $"Cambiando conexión a {_api.BaseUrl}...";
+        StatusMessage = $"Verificando conexión con {_api.BaseUrl}...";
         bool healthy = await _api.PingHealthAsync();
         StatusMessage = healthy
-            ? $"🟢 Conectado exitosamente a {_api.BaseUrl}"
-            : $"⚠️ {_api.BaseUrl} no respondió al ping; verifica que esté encendido.";
+            ? $"🟢 Conectado a {_api.BaseUrl}"
+            : $"⚠️ {_api.BaseUrl} no respondió al health check.";
         await SearchFlightsAsync();
     }
 
@@ -514,22 +653,27 @@ public class MainViewModel : INotifyPropertyChanged
         SelectedDestination = temp;
     }
 
+    // =========================================================
+    // 1. Flight Search (Explicit fareBrand matching per v2)
+    // =========================================================
     public async Task SearchFlightsAsync()
     {
+        var corrId = AerocacheApiClient.NewCorrelationId();
         if (SelectedOrigin.Code == SelectedDestination.Code)
         {
-            ErrorMessage = "El aeropuerto de origen y destino no pueden ser el mismo.";
+            ErrorMessage = "El aeropuerto de origen y destino no pueden ser iguales.";
+            ErrorSupportCode = corrId;
             return;
         }
 
         IsBusy = true;
-        ErrorMessage = "";
+        ClearError();
         StatusMessage = $"Buscando vuelos {SelectedOrigin.Code} ➔ {SelectedDestination.Code}...";
 
         try
         {
             var dateStr = DepartureDate.ToString("yyyy-MM-dd");
-            var res = await _api.SearchFlightsAsync(SelectedOrigin.Code, SelectedDestination.Code, dateStr, AdultsCount);
+            var res = await _api.SearchFlightsAsync(SelectedOrigin.Code, SelectedDestination.Code, dateStr, AdultsCount, corrId);
 
             SearchResults.Clear();
             foreach (var offer in res.Offers)
@@ -537,12 +681,6 @@ public class MainViewModel : INotifyPropertyChanged
                 var itin = offer.Itineraries.FirstOrDefault();
                 var seg = itin?.Segments.FirstOrDefault();
                 if (itin == null || seg == null) continue;
-
-                var depIso = seg.Departure?.At ?? "";
-                var arrIso = seg.Arrival?.At ?? "";
-
-                string depTime = ExtractTime(depIso);
-                string arrTime = ExtractTime(arrIso);
 
                 var card = new FlightCardItem
                 {
@@ -553,46 +691,53 @@ public class MainViewModel : INotifyPropertyChanged
                     Aircraft = seg.Aircraft,
                     OriginIata = seg.Departure?.IataCode ?? SelectedOrigin.Code,
                     DestinationIata = seg.Arrival?.IataCode ?? SelectedDestination.Code,
-                    DepartureTimeText = depTime,
-                    ArrivalTimeText = arrTime,
+                    DepartureTimeText = ExtractTime(seg.Departure?.At ?? ""),
+                    ArrivalTimeText = ExtractTime(seg.Arrival?.At ?? ""),
                     DepartureDateText = dateStr,
                     DurationText = $"{seg.DurationMinutes} min • Directo",
                     StatusBadge = seg.Status
                 };
 
-                var pLight = itin.PricingOptions.FirstOrDefault(p =>
-                    p.FareBrand.Equals("Light", StringComparison.OrdinalIgnoreCase) ||
-                    p.FareBrand.Equals("BASIC", StringComparison.OrdinalIgnoreCase))
+                // Seleccionar explícitamente por fareBrand (no solo por cabinClass, ya que Light y Plus comparten ECONOMY)
+                var pLight = FindPricingByFareBrand(itin.PricingOptions, "Light", "BASIC")
                     ?? itin.PricingOptions.FirstOrDefault();
 
-                var pPlus = itin.PricingOptions.FirstOrDefault(p =>
-                    p.FareBrand.Equals("Plus", StringComparison.OrdinalIgnoreCase) ||
-                    p.FareBrand.Equals("PLUS", StringComparison.OrdinalIgnoreCase))
+                var pPlus = FindPricingByFareBrand(itin.PricingOptions, "Plus", "PLUS")
+                    ?? itin.PricingOptions.FirstOrDefault(p => p != pLight)
                     ?? pLight;
 
-                var pTop = itin.PricingOptions.FirstOrDefault(p =>
-                    p.FareBrand.Equals("Top", StringComparison.OrdinalIgnoreCase) ||
-                    p.FareBrand.Equals("TOP", StringComparison.OrdinalIgnoreCase))
+                var pTop = FindPricingByFareBrand(itin.PricingOptions, "Top", "TOP")
+                    ?? itin.PricingOptions.FirstOrDefault(p => p.CabinClass.Equals("PREMIUM_ECONOMY", StringComparison.OrdinalIgnoreCase))
                     ?? itin.PricingOptions.LastOrDefault();
 
                 card.LightOption = BuildFareOption(card, pLight, "LIGHT", "ECONOMY", "Light", "Bolso personal incluido", "Cambios con cargo", "#0284C7", AdultsCount);
-                card.PlusOption = BuildFareOption(card, pPlus, "PLUS (Recomendada)", "ECONOMY", "Plus", "Carry-on 10kg + 1 Maleta 23kg", "Cambios sin penalidad", "#00A88F", AdultsCount);
+                card.PlusOption = BuildFareOption(card, pPlus, "PLUS (Recomendada)", "ECONOMY", "Plus", "Carry-on 10kg + Maleta 23kg", "Cambios sin penalidad", "#00A88F", AdultsCount);
                 card.TopOption = BuildFareOption(card, pTop, "TOP PREMIUM", "PREMIUM_ECONOMY", "Top", "Cabina Premium (Filas 1-3) + 23kg", "100% Reembolsable", "#E8114B", AdultsCount);
 
                 SearchResults.Add(card);
             }
 
-            StatusMessage = $"✓ {SearchResults.Count} vuelos directos encontrados ({SelectedOrigin.City} ➔ {SelectedDestination.City})";
+            StatusMessage = $"✓ {SearchResults.Count} vuelos disponibles ({SelectedOrigin.Code} ➔ {SelectedDestination.Code})";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            StatusMessage = "Error en búsqueda de vuelos.";
+            SetError(ex, corrId);
+            StatusMessage = "No se pudo completar la búsqueda.";
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    public static PricingOptionDto? FindPricingByFareBrand(IEnumerable<PricingOptionDto> options, params string[] brands)
+    {
+        foreach (var brand in brands)
+        {
+            var exact = options.FirstOrDefault(p => string.Equals(p.FareBrand, brand, StringComparison.OrdinalIgnoreCase));
+            if (exact != null) return exact;
+        }
+        return null;
     }
 
     private static FareCardOption BuildFareOption(
@@ -607,9 +752,9 @@ public class MainViewModel : INotifyPropertyChanged
         int adults)
     {
         var price = pricing?.PricePerPassengerType.FirstOrDefault()?.Price;
-        decimal baseDec = decimal.TryParse(price?.BaseFare, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var b) ? b * adults : 49.00m * adults;
-        decimal taxDec = decimal.TryParse(price?.Taxes, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t * adults : 7.35m * adults;
-        decimal totDec = decimal.TryParse(price?.Total, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var tot) ? tot * adults : (baseDec + taxDec);
+        decimal baseDec = decimal.TryParse(price?.BaseFare, NumberStyles.Any, CultureInfo.InvariantCulture, out var b) ? b * adults : 49.00m * adults;
+        decimal taxDec = decimal.TryParse(price?.Taxes, NumberStyles.Any, CultureInfo.InvariantCulture, out var t) ? t * adults : 7.35m * adults;
+        decimal totDec = decimal.TryParse(price?.Total, NumberStyles.Any, CultureInfo.InvariantCulture, out var tot) ? tot * adults : (baseDec + taxDec);
 
         return new FareCardOption
         {
@@ -624,30 +769,34 @@ public class MainViewModel : INotifyPropertyChanged
             DisplayTitle = title,
             BaggageText = bagText,
             FlexibilityText = flexText,
-            BaseFare = baseDec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
-            Taxes = taxDec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
-            TotalPrice = totDec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
+            BaseFare = baseDec.ToString("F2", CultureInfo.InvariantCulture),
+            Taxes = taxDec.ToString("F2", CultureInfo.InvariantCulture),
+            TotalPrice = totDec.ToString("F2", CultureInfo.InvariantCulture),
             AccentHex = accentHex
         };
     }
 
-    private async Task OpenSeatMapForFareAsync(FareCardOption? fare)
+    // =========================================================
+    // 2. SeatMap (cabins -> rows -> seats) & Multi-Passenger Selection
+    // =========================================================
+    public async Task OpenSeatMapForFareAsync(FareCardOption? fare)
     {
         if (fare == null) return;
+        var corrId = AerocacheApiClient.NewCorrelationId();
+        _activeCorrelationId = corrId;
         SelectedFare = fare;
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = $"Cargando mapa de asientos Airbus A320 para vuelo {fare.FlightNumber}...";
+        ClearError();
+        StatusMessage = $"Cargando mapa de asientos A320 ({fare.FlightNumber})...";
 
         try
         {
-            var seatMap = await _api.GetSeatMapAsync(fare.OfferId, fare.SegmentId);
+            var seatMap = await _api.GetSeatMapAsync(fare.OfferId, fare.SegmentId, corrId);
             SeatRows.Clear();
-            _currentSelectedCell = null;
+            _selectedSeatCells.Clear();
 
             bool wantPremium = fare.CabinClass.Equals("PREMIUM_ECONOMY", StringComparison.OrdinalIgnoreCase);
-            string defaultCandidate = wantPremium ? "2A" : "12A";
-            SeatCellVisual? firstAvailableCell = null;
+            var autoCandidates = new List<SeatCellVisual>();
 
             foreach (var cabin in seatMap.Cabins)
             {
@@ -658,7 +807,7 @@ public class MainViewModel : INotifyPropertyChanged
                     {
                         RowNumber = row.RowNumber,
                         IsPremiumRow = isPremCabin,
-                        CabinBadge = isPremCabin ? "PREMIUM" : "ECONOMY",
+                        CabinBadge = isPremCabin ? "PREM" : "ECON",
                         SeatA = CreateCell(row, "A", isPremCabin),
                         SeatB = CreateCell(row, "B", isPremCabin),
                         SeatC = CreateCell(row, "C", isPremCabin),
@@ -669,13 +818,9 @@ public class MainViewModel : INotifyPropertyChanged
 
                     foreach (var cell in new[] { visualRow.SeatA, visualRow.SeatB, visualRow.SeatC, visualRow.SeatD, visualRow.SeatE, visualRow.SeatF })
                     {
-                        if (cell.IsAvailable && firstAvailableCell == null && isPremCabin == wantPremium)
+                        if (cell.IsAvailable && isPremCabin == wantPremium && autoCandidates.Count < AdultsCount)
                         {
-                            firstAvailableCell = cell;
-                        }
-                        if (cell.IsAvailable && cell.SeatNumber.Equals(defaultCandidate, StringComparison.OrdinalIgnoreCase))
-                        {
-                            firstAvailableCell = cell;
+                            autoCandidates.Add(cell);
                         }
                     }
 
@@ -683,17 +828,18 @@ public class MainViewModel : INotifyPropertyChanged
                 }
             }
 
-            if (firstAvailableCell != null)
+            foreach (var candidate in autoCandidates)
             {
-                SelectSeatCell(firstAvailableCell);
+                SelectSeatCell(candidate);
             }
 
+            NotifySeatSelectionChanged();
             IsSeatMapVisible = true;
-            StatusMessage = $"Selecciona tu asiento en el Airbus A320 ({fare.DisplayTitle}).";
+            StatusMessage = $"Elige {AdultsCount} asiento(s) para continuar.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -714,67 +860,120 @@ public class MainViewModel : INotifyPropertyChanged
         };
     }
 
-    private void SelectSeatCell(SeatCellVisual? cell)
+    public void SelectSeatCell(SeatCellVisual? cell)
     {
         if (cell == null) return;
         if (!cell.IsAvailable)
         {
-            ErrorMessage = $"El asiento {cell.SeatNumber} no está disponible ({cell.Status}). Elige otro asiento.";
+            ErrorMessage = $"El asiento {cell.SeatNumber} no está disponible ({cell.Status}). Elige otro.";
+            ErrorSupportCode = string.IsNullOrWhiteSpace(_activeCorrelationId) ? AerocacheApiClient.NewCorrelationId() : _activeCorrelationId;
             return;
         }
 
-        ErrorMessage = "";
-        if (_currentSelectedCell != null)
-            _currentSelectedCell.IsSelected = false;
+        ClearError();
+
+        // Deseleccionar si ya estaba elegido (y hay más de 1 pasajero o se quiere cambiar)
+        if (_selectedSeatCells.Contains(cell))
+        {
+            cell.IsSelected = false;
+            _selectedSeatCells.Remove(cell);
+            NotifySeatSelectionChanged();
+            return;
+        }
+
+        // Si ya alcanzamos el número de pasajeros, reemplazamos el asiento más antiguo seleccionado
+        while (_selectedSeatCells.Count >= AdultsCount && _selectedSeatCells.Count > 0)
+        {
+            var oldest = _selectedSeatCells[0];
+            oldest.IsSelected = false;
+            _selectedSeatCells.RemoveAt(0);
+        }
 
         cell.IsSelected = true;
-        _currentSelectedCell = cell;
-        SelectedSeatNumber = cell.SeatNumber;
+        _selectedSeatCells.Add(cell);
+        NotifySeatSelectionChanged();
     }
 
-    private async Task ConfirmSeatAndCreateHoldAsync()
+    private void NotifySeatSelectionChanged()
+    {
+        OnPropertyChanged(nameof(SelectedSeatNumbers));
+        OnPropertyChanged(nameof(SelectedSeatsDisplayText));
+        OnPropertyChanged(nameof(SeatSelectionProgressText));
+    }
+
+    // =========================================================
+    // 3. Create Hold (Updates ActiveHold to new holdId & Prepares Single Idempotency-Key for Purchase)
+    // =========================================================
+    public async Task ConfirmSeatAndCreateHoldAsync()
     {
         if (SelectedFare == null) return;
 
+        if (_selectedSeatCells.Count < AdultsCount)
+        {
+            ErrorMessage = $"Debes seleccionar {AdultsCount} asiento(s) antes de continuar.";
+            ErrorSupportCode = string.IsNullOrWhiteSpace(_activeCorrelationId) ? AerocacheApiClient.NewCorrelationId() : _activeCorrelationId;
+            return;
+        }
+
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = $"Creando bloqueo temporal (Hold) para asiento {SelectedSeatNumber}...";
+        ClearError();
+        if (string.IsNullOrWhiteSpace(_activeCorrelationId))
+            _activeCorrelationId = AerocacheApiClient.NewCorrelationId();
+
+        var holdIdempKey = Guid.NewGuid().ToString();
+        StatusMessage = $"Bloqueando tarifa y asiento(s) {SelectedSeatsDisplayText}...";
 
         try
         {
-            if (string.IsNullOrWhiteSpace(_activeCorrelationId))
-            {
-                _activeCorrelationId = "corr-maui-" + Guid.NewGuid().ToString("N")[..10];
-            }
-
             var previousHoldId = ActiveHold?.HoldId;
+            var seatsList = _selectedSeatCells.Select(c => c.SeatNumber).ToList();
 
-            // Contrato v2: Cada POST /offers/hold con nuevo Idempotency-Key crea un holdId nuevo (201 Created)
             var newHold = await _api.CreateHoldAsync(
                 SelectedFare.OfferId,
                 SelectedFare.ItineraryId,
                 SelectedFare.CabinClass,
                 SelectedFare.FareBrand,
                 SelectedFare.SegmentId,
-                SelectedSeatNumber,
+                seatsList,
                 AdultsCount,
+                holdIdempKey,
                 _activeCorrelationId);
 
-            // Si había un hold previo en esta sesión, lo liberamos con DELETE
+            // Si la respuesta trajo un holdId nuevo, la compra SIEMPRE usa el nuevo y liberamos el anterior
             if (!string.IsNullOrWhiteSpace(previousHoldId) && previousHoldId != newHold.HoldId)
             {
-                await _api.ReleaseHoldAsync(previousHoldId);
+                await _api.ReleaseHoldAsync(previousHoldId, _activeCorrelationId);
             }
 
             ActiveHold = newHold;
+
+            // Generamos UNA SOLA Idempotency-Key para toda esta compra (se reutilizará en todos los reintentos de pago)
+            _purchaseIdempotencyKey = $"buy-{newHold.HoldId}";
             PaymentReference = "PAY-PICHINCHA-" + Random.Shared.Next(100000, 999999);
+
+            // Construir lista de pasajeros con su asiento individual en assignedSeats
+            CheckoutPassengers.Clear();
+            for (int i = 0; i < AdultsCount; i++)
+            {
+                CheckoutPassengers.Add(new PassengerCheckoutItem
+                {
+                    Index = i + 1,
+                    FirstName = i == 0 ? (CurrentUser?.Nombre ?? "Diego") : $"Acompañante {i}",
+                    LastName = i == 0 ? (CurrentUser?.Apellido ?? "Cevallos") : (CurrentUser?.Apellido ?? "Cevallos"),
+                    DocumentType = "NATIONAL_ID",
+                    DocumentNumber = i == 0 ? (CurrentUser?.Documento ?? "1751030295") : $"175103029{i}",
+                    Nationality = "EC",
+                    SeatNumber = seatsList[i]
+                });
+            }
+
             IsSeatMapVisible = false;
             IsCheckoutVisible = true;
-            StatusMessage = $"✓ Hold {newHold.HoldId[..8]} activo por {newHold.TtlMinutes} min. Asiento {SelectedSeatNumber} bloqueado.";
+            StatusMessage = $"✓ Hold activo ({newHold.HoldId[..Math.Min(8, newHold.HoldId.Length)]}) por {newHold.TtlMinutes} min.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, _activeCorrelationId);
         }
         finally
         {
@@ -782,61 +981,91 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task CancelCheckoutHoldAsync()
+    public async Task CancelCheckoutHoldAsync()
     {
         IsCheckoutVisible = false;
+        _purchaseIdempotencyKey = "";
         if (ActiveHold != null)
         {
             var holdIdToRelease = ActiveHold.HoldId;
             ActiveHold = null;
-            await _api.ReleaseHoldAsync(holdIdToRelease);
-            StatusMessage = "Hold liberado correctamente.";
+            await _api.ReleaseHoldAsync(holdIdToRelease, string.IsNullOrWhiteSpace(_activeCorrelationId) ? AerocacheApiClient.NewCorrelationId() : _activeCorrelationId);
+            StatusMessage = "Bloqueo temporal liberado.";
         }
     }
 
-    private async Task ConfirmBookingPaymentAsync()
+    // =========================================================
+    // 4. Confirm Payment (Single Idempotency-Key Preserved Across Retries!)
+    // =========================================================
+    public async Task ConfirmBookingPaymentAsync()
     {
         if (ActiveHold == null || SelectedFare == null) return;
 
-        if (string.IsNullOrWhiteSpace(PaxFirstName) || string.IsNullOrWhiteSpace(PaxLastName) || string.IsNullOrWhiteSpace(PaxDocNumber))
+        var corrId = string.IsNullOrWhiteSpace(_activeCorrelationId)
+            ? AerocacheApiClient.NewCorrelationId()
+            : _activeCorrelationId;
+
+        foreach (var pax in CheckoutPassengers)
         {
-            ErrorMessage = "Por favor completa nombre, apellido y número de documento del pasajero.";
+            if (string.IsNullOrWhiteSpace(pax.FirstName) ||
+                string.IsNullOrWhiteSpace(pax.LastName) ||
+                string.IsNullOrWhiteSpace(pax.DocumentNumber))
+            {
+                ErrorMessage = $"Completa nombre, apellido y documento para {pax.HeaderLabel}.";
+                ErrorSupportCode = corrId;
+                return;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(ContactEmail))
+        {
+            ErrorMessage = "Ingresa un correo electrónico de contacto para enviar tu boleto.";
+            ErrorSupportCode = corrId;
             return;
         }
 
+        // Regla crítica de dinero (Reto 3): Si por alguna razón no existiera, se inicializa una vez;
+        // si el usuario reintenta tras corte de red, se envía EXACTAMENTE la misma _purchaseIdempotencyKey.
+        if (string.IsNullOrWhiteSpace(_purchaseIdempotencyKey))
+        {
+            _purchaseIdempotencyKey = $"buy-{ActiveHold.HoldId}";
+        }
+
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = "Procesando pago y emitiendo reserva + boleto electrónico IATA (045)...";
+        ClearError();
+        StatusMessage = "Procesando pago seguro y emitiendo boletos IATA...";
 
         try
         {
             var lockedTotal = ActiveHold.LockedPrice?.Total ?? SelectedFare.TotalPrice;
             var booking = await _api.CreateBookingAsync(
                 ActiveHold.HoldId,
-                PaxFirstName,
-                PaxLastName,
-                PaxDocType,
-                PaxDocNumber,
-                PaxNationality,
-                "1998-05-15",
-                "M",
-                PaxEmail,
-                PaxPhone,
+                CheckoutPassengers,
+                ContactEmail,
+                ContactPhone,
                 SelectedFare.SegmentId,
-                SelectedSeatNumber,
                 lockedTotal,
-                PaymentReference);
+                PaymentReference,
+                _purchaseIdempotencyKey,
+                corrId,
+                CurrentUser?.Id);
 
+            // Solo limpiamos la Idempotency-Key cuando la compra finalizó con éxito
             ConfirmedBooking = booking;
             ActiveHold = null;
+            _purchaseIdempotencyKey = "";
             _activeCorrelationId = "";
             IsCheckoutVisible = false;
             IsConfirmationVisible = true;
-            StatusMessage = $"🎉 ¡Reserva {booking.Pnr} confirmada exitosamente!";
+            FilterPnr = booking.Pnr;
+            FilterLastName = CheckoutPassengers.FirstOrDefault()?.LastName ?? "";
+            StatusMessage = $"🎉 ¡Compra confirmada! PNR {booking.Pnr} emitido.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            // IMPORTANTE: NO borramos _purchaseIdempotencyKey en error para que el reintento sea 100% idempotente
+            SetError(ex, corrId);
+            StatusMessage = "El pago no pudo completarse. Puedes reintentar de forma segura.";
         }
         finally
         {
@@ -844,35 +1073,58 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
+    // =========================================================
+    // 5. Mis Reservas (Filtered Only), Boarding Passes & 2-Step Cancel
+    // =========================================================
     public async Task LoadBookingsAsync()
     {
+        var corrId = AerocacheApiClient.NewCorrelationId();
+        ClearError();
+
+        // Privacidad (Reto 3): Nunca pedir lista sin filtro
+        string? emailFilter = CurrentUser?.Email;
+        bool hasManualFilter = !string.IsNullOrWhiteSpace(FilterPnr) && !string.IsNullOrWhiteSpace(FilterLastName);
+
+        if (string.IsNullOrWhiteSpace(emailFilter) && !hasManualFilter)
+        {
+            MyBookings.Clear();
+            SelectedBookingDetail = null;
+            ErrorMessage = "Inicia sesión en la pestaña Cuenta o ingresa tu PNR y Apellido para ver únicamente tus reservas.";
+            ErrorSupportCode = corrId;
+            return;
+        }
+
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = "Consultando reservas en AEROCACHE...";
+        StatusMessage = "Consultando tus reservas...";
 
         try
         {
-            var items = await _api.GetBookingsAsync(FilterPnr, FilterEmail, FilterLastName);
+            var items = await _api.GetBookingsAsync(
+                hasManualFilter ? null : emailFilter,
+                FilterPnr,
+                FilterLastName,
+                corrId);
+
             MyBookings.Clear();
             foreach (var b in items)
             {
                 MyBookings.Add(b);
             }
 
-            if (MyBookings.Count > 0)
+            if (MyBookings.Count == 1)
             {
                 await LoadBookingDetailAsync(MyBookings[0].BookingId);
             }
-            else
+            else if (MyBookings.Count == 0)
             {
                 SelectedBookingDetail = null;
             }
 
-            StatusMessage = $"✓ {MyBookings.Count} reservas cargadas.";
+            StatusMessage = $"✓ {MyBookings.Count} reserva(s) encontrada(s).";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -880,12 +1132,16 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task LoadBookingDetailAsync(string bookingId)
+    public async Task LoadBookingDetailAsync(string bookingId)
     {
         if (string.IsNullOrWhiteSpace(bookingId)) return;
+        var corrId = AerocacheApiClient.NewCorrelationId();
+        IsBusy = true;
+        ClearError();
+
         try
         {
-            var detail = await _api.GetBookingDetailAsync(bookingId);
+            var detail = await _api.GetBookingDetailAsync(bookingId, corrId);
             SelectedBookingDetail = detail;
             var currSeat = detail.Passengers.FirstOrDefault()?.CurrentSeat;
             if (!string.IsNullOrWhiteSpace(currSeat))
@@ -895,28 +1151,36 @@ public class MainViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
-    private async Task ExecuteCheckInAsync(string bookingId)
+    public async Task ExecuteCheckInAsync(string bookingId)
     {
         if (string.IsNullOrWhiteSpace(bookingId)) return;
+        var corrId = AerocacheApiClient.NewCorrelationId();
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = "Realizando Check-in digital y generando tarjeta de embarque...";
+        ClearError();
+        StatusMessage = "Realizando Check-in digital...";
 
         try
         {
-            await _api.PerformCheckInAsync(bookingId);
-            await LoadBookingsAsync();
+            await _api.PerformCheckInAsync(bookingId, corrId);
             await LoadBookingDetailAsync(bookingId);
             await ShowBoardingPassAsync(bookingId);
-            StatusMessage = "✓ Check-in completado y Pase de Abordar emitido.";
+            if (IsLoggedIn || (!string.IsNullOrWhiteSpace(FilterPnr) && !string.IsNullOrWhiteSpace(FilterLastName)))
+            {
+                await LoadBookingsAsync();
+            }
+            StatusMessage = "✓ Check-in completado y pases de abordar listos.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -924,39 +1188,34 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task ShowBoardingPassAsync(string bookingId)
+    public async Task ShowBoardingPassAsync(string bookingId)
     {
         if (string.IsNullOrWhiteSpace(bookingId)) return;
+        var corrId = AerocacheApiClient.NewCorrelationId();
         IsBusy = true;
-        ErrorMessage = "";
+        ClearError();
 
         try
         {
-            var passes = await _api.GetBoardingPassesAsync(bookingId);
-            var firstPass = passes.FirstOrDefault();
-            if (firstPass == null && SelectedBookingDetail != null)
+            var detail = SelectedBookingDetail?.BookingId == bookingId
+                ? SelectedBookingDetail
+                : await _api.GetBookingDetailAsync(bookingId, corrId);
+
+            var passes = await _api.GetBoardingPassesAsync(bookingId, corrId);
+            var cards = MatchBoardingPassesToPassengers(detail, passes);
+
+            BoardingPassCards.Clear();
+            foreach (var card in cards)
             {
-                var p = SelectedBookingDetail.Passengers.FirstOrDefault();
-                var seg = SelectedBookingDetail.Itineraries.FirstOrDefault()?.Segments.FirstOrDefault();
-                firstPass = new BoardingPassItemDto
-                {
-                    BoardingPassId = "BP-" + SelectedBookingDetail.Pnr,
-                    PassengerName = p?.FullName ?? "Pasajero Aerocache",
-                    FlightNumber = seg?.FlightNumber ?? "AC1401",
-                    SeatNumber = p?.CurrentSeat ?? "12A",
-                    Gate = "A4",
-                    BoardingGroup = "GRUPO 1",
-                    BoardingTime = ExtractTime(seg?.Departure?.At ?? ""),
-                    BarcodePayload = $"M1{p?.LastName}/{p?.FirstName} E{SelectedBookingDetail.Pnr} UIOGYEAC 1401"
-                };
+                BoardingPassCards.Add(card);
             }
 
-            ActiveBoardingPass = firstPass;
             IsBoardingPassVisible = true;
+            StatusMessage = $"✓ {BoardingPassCards.Count} pase(s) de abordar cargado(s).";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -964,7 +1223,69 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task ExecutePostSaleSeatChangeAsync()
+    /// <summary>
+    /// Contrato v2: Empareja cada pase de abordar por passengerId y usa campos seat, barcode, boardingGroup y gate.
+    /// </summary>
+    public static List<PassengerBoardingPassCard> MatchBoardingPassesToPassengers(
+        BookingDetailDto detail,
+        IReadOnlyList<BoardingPassItemDto> passes)
+    {
+        var seg = detail.Itineraries.FirstOrDefault()?.Segments.FirstOrDefault();
+        var flightNum = seg?.FlightNumber ?? "AC1401";
+        var routeLabel = $"{seg?.Departure?.IataCode ?? "UIO"} ➔ {seg?.Arrival?.IataCode ?? "GYE"}";
+
+        var result = new List<PassengerBoardingPassCard>();
+        var matchedPassIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pax in detail.Passengers)
+        {
+            var bp = passes.FirstOrDefault(p =>
+                string.Equals(p.PassengerId, pax.PassengerId, StringComparison.OrdinalIgnoreCase));
+
+            if (bp != null)
+            {
+                matchedPassIds.Add(bp.PassengerId);
+                result.Add(new PassengerBoardingPassCard
+                {
+                    PassengerId = pax.PassengerId,
+                    PassengerName = !string.IsNullOrWhiteSpace(bp.PassengerName) ? bp.PassengerName : pax.FullName,
+                    DocumentNumber = pax.DocumentNumber,
+                    Pnr = detail.Pnr,
+                    FlightNumber = !string.IsNullOrWhiteSpace(bp.FlightNumber) ? bp.FlightNumber : flightNum,
+                    RouteLabel = routeLabel,
+                    Seat = bp.EffectiveSeat,
+                    Gate = bp.EffectiveGate,
+                    BoardingGroup = bp.EffectiveGroup,
+                    Barcode = bp.EffectiveBarcode
+                });
+            }
+        }
+
+        // Si el servidor devolvió pases adicionales que no estaban en detail.Passengers, incluirlos también
+        foreach (var bp in passes)
+        {
+            if (!matchedPassIds.Contains(bp.PassengerId))
+            {
+                result.Add(new PassengerBoardingPassCard
+                {
+                    PassengerId = bp.PassengerId,
+                    PassengerName = bp.PassengerName ?? $"Pasajero {bp.PassengerId}",
+                    DocumentNumber = "",
+                    Pnr = detail.Pnr,
+                    FlightNumber = bp.FlightNumber ?? flightNum,
+                    RouteLabel = routeLabel,
+                    Seat = bp.EffectiveSeat,
+                    Gate = bp.EffectiveGate,
+                    BoardingGroup = bp.EffectiveGroup,
+                    Barcode = bp.EffectiveBarcode
+                });
+            }
+        }
+
+        return result;
+    }
+
+    public async Task ExecutePostSaleSeatChangeAsync()
     {
         if (SelectedBookingDetail == null || string.IsNullOrWhiteSpace(NewSeatForChange)) return;
 
@@ -972,8 +1293,9 @@ public class MainViewModel : INotifyPropertyChanged
         var seg = SelectedBookingDetail.Itineraries.FirstOrDefault()?.Segments.FirstOrDefault();
         if (pax == null) return;
 
+        var corrId = AerocacheApiClient.NewCorrelationId();
         IsBusy = true;
-        ErrorMessage = "";
+        ClearError();
         StatusMessage = $"Cambiando asiento a {NewSeatForChange.ToUpperInvariant()}...";
 
         try
@@ -982,14 +1304,16 @@ public class MainViewModel : INotifyPropertyChanged
                 SelectedBookingDetail.BookingId,
                 pax.PassengerId,
                 seg?.SegmentId ?? "SEG-1",
-                NewSeatForChange);
+                NewSeatForChange,
+                Guid.NewGuid().ToString(),
+                corrId);
 
             await LoadBookingDetailAsync(SelectedBookingDetail.BookingId);
-            StatusMessage = $"✓ Asiento actualizado a {NewSeatForChange.ToUpperInvariant()} en la reserva {SelectedBookingDetail.Pnr}.";
+            StatusMessage = $"✓ Asiento actualizado a {NewSeatForChange.ToUpperInvariant()}.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -997,23 +1321,28 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task ExecuteCancelBookingAsync(string bookingId)
+    /// <summary>
+    /// Paso 1 de cancelación (Contrato v2): GET .../cancellation-quote
+    /// </summary>
+    public async Task RequestCancellationQuoteAsync(string bookingId)
     {
         if (string.IsNullOrWhiteSpace(bookingId)) return;
+        var corrId = AerocacheApiClient.NewCorrelationId();
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = "Cancelando reserva y liberando asiento...";
+        ClearError();
+        StatusMessage = "Cotizando reembolso de cancelación...";
 
         try
         {
-            await _api.CancelBookingAsync(bookingId);
-            await LoadBookingsAsync();
-            await LoadBookingDetailAsync(bookingId);
-            StatusMessage = "✓ Reserva cancelada y asiento liberado en el mapa del avión.";
+            var quote = await _api.GetCancellationQuoteAsync(bookingId, corrId);
+            ActiveCancelQuote = quote;
+            _cancelIdempotencyKey = $"cancel-{bookingId}-{quote.QuoteId}";
+            IsCancelQuoteVisible = true;
+            StatusMessage = $"Cotización {quote.QuoteId} lista. Confirma para cancelar en el servidor.";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -1021,22 +1350,88 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task ExecuteFlightStatusQueryAsync()
+    /// <summary>
+    /// Paso 2 de cancelación (Contrato v2): POST .../cancel con quoteId real.
+    /// Solo muestra "cancelada" si el servidor confirma status == CANCELLED.
+    /// </summary>
+    public async Task ConfirmCancellationWithQuoteAsync()
+    {
+        if (SelectedBookingDetail == null || ActiveCancelQuote == null) return;
+        var bookingId = SelectedBookingDetail.BookingId;
+        var corrId = AerocacheApiClient.NewCorrelationId();
+
+        IsBusy = true;
+        ClearError();
+        StatusMessage = "Confirmando cancelación en el servidor...";
+
+        try
+        {
+            var cancelResp = await _api.CancelBookingAsync(
+                bookingId,
+                ActiveCancelQuote.QuoteId,
+                CancelReason,
+                _cancelIdempotencyKey,
+                corrId);
+
+            // Re-consultar el detalle real del servidor para asegurar que quedó CANCELLED
+            var verifiedDetail = await _api.GetBookingDetailAsync(bookingId, corrId);
+            SelectedBookingDetail = verifiedDetail;
+
+            bool serverConfirmedCancelled =
+                string.Equals(cancelResp.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(verifiedDetail.Status, "CANCELLED", StringComparison.OrdinalIgnoreCase);
+
+            if (!serverConfirmedCancelled)
+            {
+                throw new ApiOperationException(
+                    $"El servidor devolvió estado '{verifiedDetail.Status}' en lugar de CANCELLED. Verifica la reserva antes de asumirla cancelada.",
+                    corrId,
+                    409,
+                    "CANCEL_NOT_CONFIRMED");
+            }
+
+            IsCancelQuoteVisible = false;
+            ActiveCancelQuote = null;
+            _cancelIdempotencyKey = "";
+
+            if (IsLoggedIn || (!string.IsNullOrWhiteSpace(FilterPnr) && !string.IsNullOrWhiteSpace(FilterLastName)))
+            {
+                await LoadBookingsAsync();
+                SelectedBookingDetail = verifiedDetail;
+            }
+
+            StatusMessage = $"✓ Reserva {verifiedDetail.Pnr} CANCELADA (confirmado por servidor). Asiento liberado.";
+        }
+        catch (Exception ex)
+        {
+            SetError(ex, corrId);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    // =========================================================
+    // 6. Flight Status & Account (Login / Register / Logout)
+    // =========================================================
+    public async Task ExecuteFlightStatusQueryAsync()
     {
         if (string.IsNullOrWhiteSpace(StatusFlightNumber)) return;
+        var corrId = AerocacheApiClient.NewCorrelationId();
         IsBusy = true;
-        ErrorMessage = "";
-        StatusMessage = $"Consultando estado operativo en tiempo real de {StatusFlightNumber}...";
+        ClearError();
+        StatusMessage = $"Consultando vuelo {StatusFlightNumber}...";
 
         try
         {
             var dateStr = StatusFlightDate.ToString("yyyy-MM-dd");
-            FlightStatusResult = await _api.GetFlightStatusAsync(StatusFlightNumber, dateStr);
-            StatusMessage = $"✓ Estado de {FlightStatusResult.FlightNumber}: {FlightStatusResult.Status}";
+            FlightStatusResult = await _api.GetFlightStatusAsync(StatusFlightNumber, dateStr, corrId);
+            StatusMessage = $"✓ Vuelo {FlightStatusResult.FlightNumber}: {FlightStatusResult.Status}";
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
@@ -1044,31 +1439,80 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private async Task ExecuteLoginAsync()
+    public async Task ExecuteLoginAsync()
     {
+        var corrId = AerocacheApiClient.NewCorrelationId();
         IsBusy = true;
-        ErrorMessage = "";
+        ClearError();
+        StatusMessage = "Iniciando sesión segura...";
+
         try
         {
-            var user = await _api.LoginAsync(LoginEmail, LoginPassword);
-            CurrentUser = user;
-            PaxFirstName = user.Nombre;
-            PaxLastName = user.Apellido;
-            PaxEmail = user.Email;
-            if (!string.IsNullOrWhiteSpace(user.Documento)) PaxDocNumber = user.Documento;
-            if (!string.IsNullOrWhiteSpace(user.Telefono)) PaxPhone = user.Telefono;
-
-            IsAuthModalVisible = false;
-            StatusMessage = $"✓ Bienvenido, {user.Nombre} {user.Apellido}.";
+            var auth = await _api.LoginAsync(LoginEmail, LoginPassword, corrId);
+            var user = auth.User ?? new UserProfileDto { Email = LoginEmail, Nombre = "Cliente", Apellido = "Aerocache" };
+            await _sessionStore.SaveSessionAsync(user, auth.Token);
+            ApplyUserProfile(user);
+            StatusMessage = $"✓ Sesión cifrada iniciada: {user.FullName}";
+            await LoadBookingsAsync();
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            SetError(ex, corrId);
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    public async Task ExecuteRegisterAsync()
+    {
+        var corrId = AerocacheApiClient.NewCorrelationId();
+        if (string.IsNullOrWhiteSpace(RegNombre) || string.IsNullOrWhiteSpace(RegApellido) ||
+            string.IsNullOrWhiteSpace(LoginEmail) || string.IsNullOrWhiteSpace(LoginPassword))
+        {
+            ErrorMessage = "Completa nombre, apellido, correo y contraseña para registrarte.";
+            ErrorSupportCode = corrId;
+            return;
+        }
+
+        IsBusy = true;
+        ClearError();
+        StatusMessage = "Creando cuenta en AEROCACHE...";
+
+        try
+        {
+            var auth = await _api.RegisterClientAsync(RegNombre, RegApellido, LoginEmail, LoginPassword, RegDocumento, RegTelefono, corrId);
+            var user = auth.User ?? new UserProfileDto
+            {
+                Nombre = RegNombre,
+                Apellido = RegApellido,
+                Email = LoginEmail,
+                Documento = RegDocumento,
+                Telefono = RegTelefono
+            };
+            await _sessionStore.SaveSessionAsync(user, auth.Token);
+            ApplyUserProfile(user);
+            IsRegisterMode = false;
+            StatusMessage = $"✓ Cuenta creada y sesión guardada: {user.FullName}";
+        }
+        catch (Exception ex)
+        {
+            SetError(ex, corrId);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task ExecuteLogoutAsync()
+    {
+        await _sessionStore.ClearSessionAsync();
+        CurrentUser = null;
+        MyBookings.Clear();
+        SelectedBookingDetail = null;
+        StatusMessage = "Sesión eliminada del almacenamiento cifrado.";
     }
 
     private static string ExtractTime(string iso)

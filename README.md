@@ -195,28 +195,46 @@ flowchart LR
 
 ---
 
-## 📱 Migración del Frontend del Cliente Final a Microsoft .NET MAUI (`Aerocache.Maui`)
+## 📱 Reto 3 — App Móvil Nativa en Microsoft .NET MAUI (`Aerocache.Maui`)
 
-El portal que visualiza el cliente final ha sido migrado íntegramente a **Microsoft .NET MAUI (.NET 9 Multi-platform App UI)** utilizando controles nativos **XAML** y arquitectura **MVVM (`INotifyPropertyChanged` + `ICommand`)** para **Windows Desktop (WinUI 3)** y **Android**.
+El frontend del cliente final ha sido migrado y optimizado para celular en **Microsoft .NET MAUI (.NET 9 Multi-platform App UI)** con controles nativos **XAML + MVVM**, cumpliendo punto por punto la guía del Reto 3 (diseño móvil a `360 px`, protección contra doble cobro, cancelación en 2 pasos, sesión cifrada y generación automática de APK Android en GitHub Actions) **sin modificar el backend ni los contratos v2**.
+
+📦 **Enlace fijo del APK Android (GitHub Actions Release):**  
+[`https://github.com/di874/APIVUELOSV1DIEGOCEVALLOS/releases/download/apk-latest/aerocache-maui-android.apk`](https://github.com/di874/APIVUELOSV1DIEGOCEVALLOS/releases/download/apk-latest/aerocache-maui-android.apk)
+
+### ✅ Cumplimiento de Reglas del Reto 3 (`Aerocache.Maui`)
+- **Diseño Móvil Responsivo (`< 600 px` y `360 px`):** Barra de navegación inferior fija (`Inicio`, `Reservas`, `Estado`, `Cuenta`), diseño de 1 columna sin anchos fijos grandes, respeto de barra de estado (`UseSafeArea` + `WindowCompat.SetDecorFitsSystemWindows`), ajuste a letra grande (`WordWrap`) y botones principales `>= 48 px` fijados abajo.
+- **Protección de Dinero y Datos del Cliente:**
+  - **Una sola `Idempotency-Key` por compra (`buy-{holdId}`)** reutilizada en todos los reintentos de pago para evitar doble cobro.
+  - **Cancelación en 2 pasos:** `GET /vuelos/bookings/{id}/cancellation-quote` $\rightarrow$ muestra cotización real $\rightarrow$ `POST /vuelos/bookings/{id}/cancel` con `quoteId`, y solo marca "Cancelada" cuando el servidor confirma `status == "CANCELLED"`.
+  - **Privacidad en Mis Reservas:** nunca solicita listas sin filtro; filtra exclusivamente por el correo del usuario autenticado o búsqueda explícita por `PNR + Apellido`.
+  - **Sesión cifrada (`SecureStorage.Default`):** Android Keystore / Windows DPAPI (nunca texto plano, sin llaves secretas en el APK).
+- **Contrato de Vuelos v2:**
+  - Mapa de asientos jerárquico (`cabins -> rows -> seats`) adaptable a `360 px` y soporte multi-pasajero (`assignedSeats` por pasajero).
+  - Reemplazo de `holdId` al bloquear asientos (liberando el hold anterior con `DELETE`).
+  - Pases de abordar multi-pasajero emparejados por `passengerId` con campos `seat`, `barcode`, `boardingGroup` y `gate`.
+  - Selección explícita por `fareBrand` (`Light`, `Plus`, `Top`) y código de soporte (`X-Correlation-Id`) visible y copiable en todo error.
+- **CI/CD Android APK Automático:** Workflow [`.github/workflows/build-maui-apk.yml`](.github/workflows/build-maui-apk.yml) que ejecuta las 57 pruebas automatizadas, compila y firma el APK en `ubuntu-latest` y lo publica en el enlace fijo `apk-latest`.
 
 ```mermaid
 flowchart LR
     subgraph MAUI["Aerocache.Maui (.NET MAUI Nativo - XAML + MVVM)"]
-        V_Search["Tab 1: Comprar Vuelos\n(UIO / GYE / CUE + Tarifas Light, Plus, Top)"]
-        V_SeatMap["Modal: Mapa de Asientos Airbus A320\n(Filas 1-3 Premium | Filas 4-24 Economy)"]
-        V_Checkout["Modal: Checkout & Pago con Hold\n(Bloqueo TTL 15m + Emisión PNR y Boleto 045)"]
-        V_Bookings["Tab 2: Mis Viajes & Postventa\n(Check-in 1-Clic, Pase QR, Cambio Asiento, Cancelación)"]
-        V_Status["Tab 3: Estado de Vuelo en Vivo\n(Horarios -05:00, Puerta y Terminal)"]
+        V_Search["Tab 1: Inicio\n(UIO / GYE / CUE + Tarifas Light, Plus, Top)"]
+        V_SeatMap["Overlay: Mapa A320 (360px Safe)\n(Filas 1-3 Premium | Filas 4-24 Economy)"]
+        V_Checkout["Overlay: Checkout Multi-Pasajero\n(Idempotency-Key única + Emisión PNR y Boleto 045)"]
+        V_Bookings["Tab 2: Reservas (Filtrado)\n(Check-in, Pases por passengerId, Cancelación 2 pasos)"]
+        V_Status["Tab 3: Estado en Vivo\n(Horarios -05:00, Puerta y Terminal)"]
+        V_Account["Tab 4: Cuenta\n(Login/Registro + SecureStorage + Switch Render/Local)"]
         VM["MainViewModel (MVVM DataBinding)"]
-        Client["AerocacheApiClient (HttpClient)"]
+        Client["AerocacheApiClient (HttpClient + X-Correlation-Id)"]
     end
 
-    subgraph Backend["Backend AEROCACHE (Switch 1-Clic en UI)"]
+    subgraph Backend["Backend AEROCACHE (Intacto - Contrato v2)"]
         Render["🌐 Producción: https://apivuelosv1diegocevallos.onrender.com"]
         Local["💻 Localhost: http://localhost:5200"]
     end
 
-    V_Search & V_SeatMap & V_Checkout & V_Bookings & V_Status <--> VM
+    V_Search & V_SeatMap & V_Checkout & V_Bookings & V_Status & V_Account <--> VM
     VM --> Client
     Client -->|"REST JSON (Contrato v2)"| Render & Local
 ```
@@ -225,11 +243,12 @@ flowchart LR
 
 | Archivo en `Aerocache.Maui` | Rol en la Arquitectura .NET MAUI |
 | :--- | :--- |
-| `Aerocache.Maui/Aerocache.Maui.csproj` | Proyecto `.NET MAUI` (`UseMaui=true`, `WindowsPackageType=None`) compatible con Windows Desktop (`net9.0-windows10.0.19041.0`) y Android (`net9.0-android`). |
-| `Aerocache.Maui/MainPage.xaml` | Interfaz gráfica 100% nativa en XAML con identidad visual LATAM/AEROCACHE (`#0B1B3D` Navy y `#E8114B` Coral), buscador, tarjetas de cabina, grilla de 24 filas del Airbus A320, checkout, gestión de reservas y tarjeta de embarque digital. |
-| `Aerocache.Maui/ViewModels/MainViewModel.cs` | ViewModel MVVM que orquesta el estado reactivo, selección de asientos, creación y liberación de Holds (`Idempotency-Key` único), pagos, check-in y postventa. |
-| `Aerocache.Maui/Services/AerocacheApiClient.cs` | Cliente HTTP tipado conectado por defecto a producción en Render (`https://apivuelosv1diegocevallos.onrender.com`) con selector en vivo hacia `http://localhost:5200`. |
-| `Aerocache.Maui/Models/MauiModels.cs` | Modelos de datos y celdas reactivas del mapa de asientos (`SeatCellVisual`, `FlightCardItem`, `HoldResponseDto`, `BookingDetailDto`, `BoardingPassItemDto`). |
+| `Aerocache.Maui/Aerocache.Maui.csproj` | Proyecto `.NET MAUI` (`UseMaui=true`) para Android (`net9.0-android`) y Windows Desktop (`net9.0-windows10.0.19041.0`) con íconos SVG y SplashScreen. |
+| `Aerocache.Maui/MainPage.xaml` | Interfaz móvil nativa XAML con barra inferior, diseño a 1 columna (`< 600 px`), grilla A320 flexible, acciones fijadas abajo y banner de errores con código de soporte. |
+| `Aerocache.Maui/ViewModels/MainViewModel.cs` | ViewModel MVVM con idempotencia única por compra, selección multi-pasajero, emparejamiento de pases por `passengerId` y cancelación en 2 pasos verificada en servidor. |
+| `Aerocache.Maui/Services/AerocacheApiClient.cs` | Cliente HTTP v2 con trazabilidad `X-Correlation-Id` en cada petición, sin secretos incrustados, apuntando a Render Cloud (con switch a `localhost:5200`). |
+| `Aerocache.Maui/Services/SecureSessionStore.cs` | Persistencia cifrada de sesión usando `SecureStorage.Default` (Android Keystore / Windows DPAPI). |
+| `.github/workflows/build-maui-apk.yml` | Pipeline CI/CD que corre pruebas, compila/firma el APK Android y lo publica en `releases/download/apk-latest/aerocache-maui-android.apk`. |
 | `Ejecutar-Aerocache-MAUI.bat` | Lanzador directo de escritorio en 1 clic para ejecutar la aplicación nativa de Windows. |
 
 ---

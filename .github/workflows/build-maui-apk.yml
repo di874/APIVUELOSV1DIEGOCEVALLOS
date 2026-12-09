@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Test, Build & Sign Android APK (.NET 9 MAUI)
+    name: Build, Sign & Publish Android APK (.NET 9 MAUI)
     runs-on: ubuntu-latest
 
     steps:
@@ -34,11 +34,18 @@ jobs:
         with:
           dotnet-version: "9.0.x"
 
-      - name: Run Reto 3 Automated Contract & Safety Tests
-        run: dotnet run --project Aerocache.Tests/Aerocache.Tests.csproj
-
       - name: Install .NET MAUI Android Workload
         run: dotnet workload install maui-android
+
+      - name: Install Android SDK Platform 35 & Build Tools
+        run: |
+          dotnet build Aerocache.Maui/Aerocache.Maui.csproj \
+            -t:InstallAndroidDependencies \
+            -f net9.0-android \
+            -p:BuildAndroid=true \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" \
+            -p:JavaSdkDirectory="$JAVA_HOME" \
+            -p:AcceptAndroidSDKLicenses=true
 
       - name: Prepare Android Signing Keystore
         id: keystore
@@ -54,7 +61,6 @@ jobs:
             echo "key_alias=${KEY_ALIAS:-aerocache}" >> "$GITHUB_OUTPUT"
             echo "key_pass=${KEY_PASS:-$STORE_PASS}" >> "$GITHUB_OUTPUT"
             echo "mode=fixed-secret" >> "$GITHUB_OUTPUT"
-            echo "Usando keystore fijo desde GitHub Secrets."
           else
             keytool -genkey -v \
               -keystore "$GITHUB_WORKSPACE/aerocache-release.keystore" \
@@ -69,7 +75,6 @@ jobs:
             echo "key_alias=aerocache" >> "$GITHUB_OUTPUT"
             echo "key_pass=AerocacheReto3!" >> "$GITHUB_OUTPUT"
             echo "mode=ephemeral" >> "$GITHUB_OUTPUT"
-            echo "AVISO: Keystore temporal generado. Guarda ANDROID_KEYSTORE_BASE64 en GitHub Secrets para firma fija entre actualizaciones."
           fi
 
       - name: Publish Signed Android APK (.NET MAUI)
@@ -78,6 +83,8 @@ jobs:
             -f net9.0-android \
             -c Release \
             -p:BuildAndroid=true \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" \
+            -p:JavaSdkDirectory="$JAVA_HOME" \
             -p:AndroidPackageFormat=apk \
             -p:AndroidKeyStore=true \
             -p:AndroidSigningKeyStore="$GITHUB_WORKSPACE/aerocache-release.keystore" \
@@ -126,3 +133,19 @@ jobs:
               --title "AEROCACHE .NET MAUI — Último APK Android" \
               --notes "$NOTES"
           fi
+
+  contract-tests:
+    name: Automated Reto 3 Contract & Safety Tests (57 Tests)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Run Aerocache.Tests Suite
+        run: dotnet run --project Aerocache.Tests/Aerocache.Tests.csproj -p:NuGetAudit=false

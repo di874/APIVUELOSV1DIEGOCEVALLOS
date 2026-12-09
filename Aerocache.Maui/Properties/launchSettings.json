@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "Windows Machine": {
+      "commandName": "Project",
+      "nativeDebugging": false
+    },
+    "Aerocache.Maui (Compilado Directo)": {
+      "commandName": "Executable",
+      "executablePath": "$(ProjectDir)bin\\Debug\\net9.0-windows10.0.19041.0\\win10-x64\\Aerocache.Maui.exe",
+      "workingDirectory": "$(ProjectDir)bin\\Debug\\net9.0-windows10.0.19041.0\\win10-x64"
+    }
+  }
+}
